@@ -7,10 +7,10 @@ const http = require('node:http')
 const output = path.resolve('output/storefront-features-browser')
 const products = [
   { id: 1, name: 'Sendviče pro tým', minimum_quantity: 5 },
-  { id: 2, name: 'Malá svačina', minimum_quantity: 0 }
+  { id: 2, name: 'Malá svačina', category: 'Lehké svačiny', minimum_quantity: 0 }
 ].map(product => ({
   description: 'Čerstvě připravené pečivo.', category: 'Svačiny', tag: '', weight: '200 g',
-  price_cents: 10000, vegan: false, ingredients: 'Pečivo', allergens: 'Lepek',
+  price_cents: 10000, ingredients: 'Pečivo', allergens: 'Lepek',
   image: '/images/brunch-spread.webp', active: true, stock: 20, version: 1, ...product
 }))
 
@@ -57,6 +57,21 @@ async function main() {
     await page.goto(base)
     const card = page.locator('.product-card').filter({ hasText: 'Sendviče pro tým' })
     await card.waitFor()
+    assert.equal(await page.getByLabel('Jen rostlinné', { exact: true }).count(), 0, 'Removed plant-only filter is absent')
+    assert.equal(await page.getByText('Fotografie jsou ilustrační.', { exact: false }).count(), 0, 'Removed photography disclaimer is absent')
+    assert.equal(await page.getByText('Až k vám do kanceláře.', { exact: false }).count(), 0, 'Removed office delivery slogan is absent')
+    const categories = page.getByRole('group', { name: 'Kategorie svačin', exact: true })
+    await categories.getByRole('button', { name: 'Svačiny', exact: true }).click()
+    assert.equal(await page.locator('.product-card').count(), 1)
+    assert(await card.isVisible())
+    await categories.getByRole('button', { name: 'Lehké svačiny', exact: true }).click()
+    assert.equal(await page.locator('.product-card').count(), 1)
+    assert(await page.locator('.product-card').filter({ hasText: 'Malá svačina' }).isVisible())
+    await page.getByRole('searchbox', { name: 'Hledat v nabídce', exact: true }).fill('nenalezená svačina')
+    await page.getByRole('button', { name: 'Zobrazit celou nabídku', exact: true }).click()
+    assert.equal(await page.locator('.product-card').count(), 2)
+    assert.match(await categories.getByRole('button', { name: 'Vše', exact: true }).getAttribute('class'), /\bactive\b/)
+    checks.push('Categories and empty-result reset work without the removed plant-only filter')
     const photo = card.locator('.product-photo')
     const bounds = await photo.boundingBox()
     assert(bounds.height <= 221 && bounds.width / bounds.height > 1.5, 'product photo is compact and landscape')

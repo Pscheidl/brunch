@@ -4,7 +4,7 @@ Obchod s rozvozem svačin. Frontend používá Rust, Leptos CSR a Trunk. Backend
 
 ## Objednávka a účet
 
-- Dynamický katalog, kategorie, rostlinný filtr, složení a alergeny, dostupné množství a košík zachovaný po obnovení stránky.
+- Dynamický katalog, kategorie, složení a alergeny, dostupné množství a košík zachovaný po obnovení stránky.
 - Nabídka zboží a přidávání do košíku jsou dostupné i bez PSČ. Povolené PSČ je nutné až pro dokončení objednávky.
 - Nákup bez přihlášení a bez samostatného registračního formuláře. Povinné jsou jméno příjemce, telefon, e-mail a doručovací adresa. Návrhy adres z RÚIAN doplní ulici, město a PSČ. Všechna pole lze vyplnit i ručně. Firma a pokyny pro kurýra jsou volitelné.
 - Kalendář umožňuje vybrat kterýkoli pracovní den od nejbližšího následujícího pracovního dne podle pražského času. Víkendy a české svátky jsou uzavřené. V administraci lze nastavit výchozí časová okna rozvozu a přepsat je u jednotlivých PSČ.

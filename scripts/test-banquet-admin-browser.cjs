@@ -24,7 +24,7 @@ async function main() {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'cs-CZ' })
   const errors = [], productSaves = [], settingsSaves = [], checks = []
-  let products = [{ id: 1, name: 'Běžná svačina', description: 'Svačina', category: '', weight: '100 g', ingredients: 'Mouka', allergens: 'Lepek', price_cents: 3500, minimum_quantity: 0, banquet: false, stock: null, active: true, vegan: false, image: '', version: 1, variants: [] }]
+  let products = [{ id: 1, name: 'Běžná svačina', description: 'Svačina', category: '', weight: '100 g', ingredients: 'Mouka', allergens: 'Lepek', price_cents: 3500, minimum_quantity: 0, banquet: false, stock: null, active: true, image: '', version: 1, variants: [] }]
   let settings = { delivery_fee_cents: 4900, free_delivery_from_cents: 35000, order_email: 'orders@example.test', additional_order_emails: ['bakery@example.test'], delivery_slots: ['07:00–09:00'], banquet_minimum_quantity: 30, version: 1 }
   let site = { hero_image: '', hero_image_alt: '', version: 1, public_contact_email: '', public_contact_phone: '', seller_name: '', seller_address: '', seller_ico: '', delivery_area_label: '' }
   let failProduct = 0, failSettings = 0

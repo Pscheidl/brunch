@@ -7,7 +7,7 @@ const path = require('node:path')
 const http = require('node:http')
 
 const orderId = 'f542a8e9-61c2-4dfd-b389-0660605a191e'
-const product = { id: 1, name: 'Testovací svačina', description: 'Test platby', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, vegan: false, ingredients: 'Mouka', allergens: 'Lepek', image: '', active: true, stock: 99, version: 1 }
+const product = { id: 1, name: 'Testovací svačina', description: 'Test platby', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, ingredients: 'Mouka', allergens: 'Lepek', image: '', active: true, stock: 99, version: 1 }
 const expiresAt = '2026-10-24T09:00:00Z'
 const order = { id: orderId, number: 'TEST-001', status: 'awaiting_payment', payment_method: 'card', payment_status: 'unpaid', payment_expires_at: expiresAt, subtotal_cents: 12000, delivery_fee_cents: 0, total_cents: 12000, email: 'test@example.test', street: 'Testovací 1', city: 'Praha', postal_code: '11000', delivery_date: '2026-10-26', delivery_slot: '09:00–10:00', created_at: '2026-10-24T08:00:00Z', version: 1, items: [{ product_id: 1, name: product.name, quantity: 1, unit_price_cents: 12000, total_cents: 12000 }] }
 const pending = { status: 'awaiting_payment', payment_status: 'unpaid', checkout_url: null, payment_state: 'pending', expires_at: expiresAt }

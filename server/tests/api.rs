@@ -907,7 +907,10 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
 
     // Compare every existing field, including image bytes and historical prices.
     let comparisons = [
-        ("products", " - 'minimum_quantity' - 'variants' - 'banquet'"),
+        (
+            "products",
+            " - 'minimum_quantity' - 'variants' - 'banquet' - 'vegan'",
+        ),
         ("images", ""),
         ("product_prices", ""),
         ("order_items", " - 'variant'"),
@@ -1005,6 +1008,86 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         recipients.is_empty(),
         "upgrading keeps the existing primary recipient only"
     );
+    pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&database)
+        .await
+        .unwrap();
+    database.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to local PostgreSQL"]
+async fn plant_filter_removal_preserves_catalog_and_prices() {
+    let database_url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let database = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&database_url)
+        .await
+        .unwrap();
+    let schema = format!("brunch_plant_removal_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&database)
+        .await
+        .unwrap();
+    let options = sqlx::postgres::PgConnectOptions::from_str(&database_url)
+        .unwrap()
+        .options([("search_path", schema.as_str())]);
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let mut legacy = sqlx::migrate!();
+    legacy.migrations = legacy
+        .iter()
+        .filter(|migration| migration.version <= 27)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    legacy.run(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO categories(name) VALUES ('Vlastní kategorie');
+         INSERT INTO products(name,category,price_cents,vegan,ingredients,allergens,stock,active) VALUES
+             ('První svačina','Vlastní kategorie',9900,true,'Oves, mandle','Lepek, mandle',8,true),
+             ('Archivovaná svačina','',6500,false,'Pečivo, sýr','Lepek, mléko',NULL,false);
+         INSERT INTO product_prices(product_id,price_cents) SELECT id,price_cents FROM products;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let comparisons = [
+        ("products", " - 'vegan'"),
+        ("categories", ""),
+        ("product_prices", ""),
+    ];
+    let mut before = Vec::new();
+    for (table, exclusions) in comparisons {
+        let query =
+            format!("SELECT jsonb_agg(to_jsonb(p){exclusions} ORDER BY p.id) FROM {table} p");
+        before.push(
+            sqlx::query_scalar::<_, Value>(&query)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+        );
+    }
+    migrate(&pool).await.unwrap();
+    migrate(&pool).await.unwrap();
+    for ((table, exclusions), expected) in comparisons.into_iter().zip(before) {
+        let query =
+            format!("SELECT jsonb_agg(to_jsonb(p){exclusions} ORDER BY p.id) FROM {table} p");
+        let actual: Value = sqlx::query_scalar(&query).fetch_one(&pool).await.unwrap();
+        assert_eq!(actual, expected, "removing the filter changed {table}");
+    }
+    let obsolete_columns: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema=current_schema() AND table_name='products' AND column_name='vegan'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(obsolete_columns, 0);
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&database)
@@ -2624,8 +2707,21 @@ async fn catalog_price_history_delivery_settings_conflicts_and_mail_retry() {
     let app = TestApp::new().await;
     let admin = app.login("admin@example.test").await;
     let guest = app.client();
-    let input = json!({"name":"Testovací müsli","description":"Čerstvé müsli","category":"Sladké","tag":"Novinka","weight":"200 g","price_cents":12345,"vegan":true,"ingredients":"Oves","allergens":"Lepek","image":"","active":true,"stock":5});
+    let input = json!({"name":"Testovací müsli","description":"Čerstvé müsli","category":"Sladké","tag":"Novinka","weight":"200 g","price_cents":12345,"ingredients":"Oves","allergens":"Lepek","image":"","active":true,"stock":5});
     let product = app.post(&admin, "/api/admin/products", &input).await;
+    assert!(product.get("vegan").is_none());
+    for (client, route) in [(&admin, "/api/admin/products"), (&guest, "/api/products")] {
+        let products = app.get(client, route).await;
+        let created = products
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == product["id"])
+            .unwrap();
+        assert_eq!(created["ingredients"], input["ingredients"]);
+        assert_eq!(created["allergens"], input["allergens"]);
+        assert!(created.get("vegan").is_none());
+    }
     let path = format!("/api/admin/products/{}", product["id"]);
     let prices_path = format!("{path}/prices");
     assert_eq!(
@@ -2655,6 +2751,9 @@ async fn catalog_price_history_delivery_settings_conflicts_and_mail_retry() {
         StatusCode::CONFLICT,
     )
     .await;
+    assert!(updated.get("vegan").is_none());
+    assert_eq!(updated["ingredients"], input["ingredients"]);
+    assert_eq!(updated["allergens"], input["allergens"]);
     let prices = app.get(&admin, &prices_path).await;
     assert_eq!(prices.as_array().unwrap().len(), 2);
     assert!(

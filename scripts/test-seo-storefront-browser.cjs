@@ -9,7 +9,7 @@ const products = [{
   id: 12, name: 'Houska se sýrem', description: 'Čerstvé pečivo se sýrem.',
   category: 'Slané', tag: '', weight: '100 g', ingredients: 'Pečivo, sýr',
   allergens: '1,7', image: '/images/brunch-spread.webp', active: true,
-  stock: null, variants: [], vegan: false, banquet: false,
+  stock: null, variants: [], banquet: false,
   minimum_quantity: 0, version: 1, price_cents: 4900
 }]
 const homeTitle = 'Brunch Era · Dobrá pauza začíná tady'

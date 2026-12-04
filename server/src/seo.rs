@@ -12,7 +12,7 @@ use sqlx::FromRow;
 use std::fmt::Write;
 
 const HOME_TITLE: &str = "Brunch Era · Dobrá pauza začíná tady";
-const HOME_DESCRIPTION: &str = "Poctivé houstičky z pekárny Mysterium Gaudi podle originální domácí receptury. Čerstvé svačiny až k vám do kanceláře.";
+const HOME_DESCRIPTION: &str = "Poctivé houstičky z pekárny Mysterium Gaudi podle originální domácí receptury. Čerstvé svačiny.";
 const HEAD_START: &str = "<!--seo-head-start-->";
 const HEAD_END: &str = "<!--seo-head-end-->";
 const CONTENT: &str = "<!--server-content-->";
@@ -239,7 +239,7 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
         let photo = local_image(&site.hero_image).unwrap_or("/images/brunch-spread.webp");
         let _ = write!(
             html,
-            "<section class=\"hero page-width\"><div class=\"hero-copy\"><div class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</div><h1>Dobrá pauza.<br><span>Lepší den.</span></h1><p>Jedinečné houstičky z pekárny Mysterium Gaudi, pečené podle originální domácí receptury. Poctivý základ našich svačin, doplněný čerstvými surovinami. Až k vám do kanceláře.</p><a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat svačiny</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"></div></section>",
+            "<section class=\"hero page-width\"><div class=\"hero-copy\"><div class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</div><h1>Dobrá pauza.<br><span>Lepší den.</span></h1><p>Jedinečné houstičky z pekárny Mysterium Gaudi, pečené podle originální domácí receptury. Poctivý základ našich svačin, doplněný čerstvými surovinami.</p><a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat svačiny</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"></div></section>",
             escape(photo),
             escape(&site.hero_image_alt)
         );
@@ -253,7 +253,7 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
     if products.is_empty() {
         html.push_str("<p>Nabídku právě připravujeme. Zkuste to prosím později.</p>");
     }
-    html.push_str("</div><p class=\"catalog-disclaimer\">Konečné ceny včetně případné DPH. Fotografie jsou ilustrační.</p></section><section class=\"page-width server-delivery\"><h2>Rozvoz a osobní odběr</h2><p>Vyberte si svačiny, způsob převzetí a dostupný termín. Dostupnost rozvozu ověříte při zadání adresy.</p>");
+    html.push_str("</div><p class=\"catalog-disclaimer\">Konečné ceny včetně případné DPH.</p></section><section class=\"page-width server-delivery\"><h2>Rozvoz a osobní odběr</h2><p>Vyberte si svačiny, způsob převzetí a dostupný termín. Dostupnost rozvozu ověříte při zadání adresy.</p>");
     if !site.delivery_area_label.is_empty() {
         let _ = write!(html, "<p>{}</p>", escape(&site.delivery_area_label));
     }

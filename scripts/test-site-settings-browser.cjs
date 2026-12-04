@@ -11,7 +11,7 @@ const defaultAlt = 'Kváskový sendvič, jogurt s granolou a hummus se zeleninou
 const selectedImage = '/api/images/8f14207b-3f35-4c15-99fa-1591443cac33'
 const selectedAlt = 'Vybraná fotografie svačiny z pekárny Mysterium Gaudi'
 const settings = { delivery_fee_cents: 0, free_delivery_from_cents: null, delivery_postal_codes: ['11000'], online_payment_enabled: false }
-const product = { id: 1, name: 'Testovací houstička', description: 'Svačina z pekárny Mysterium Gaudi', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, vegan: false, ingredients: '', allergens: '', image: '', active: true, stock: 99, version: 1 }
+const product = { id: 1, name: 'Testovací houstička', description: 'Svačina z pekárny Mysterium Gaudi', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, ingredients: '', allergens: '', image: '', active: true, stock: 99, version: 1 }
 const errors = []
 const passed = []
 

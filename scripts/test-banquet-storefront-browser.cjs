@@ -6,7 +6,7 @@ const path = require('node:path')
 const http = require('node:http')
 const fixedNow = new Date('2026-11-21T12:00:00Z')
 const pickup = { enabled: true, name: 'Testovací pekárna', street: 'Testovací 12', city: 'Praha', postal_code: '16000', instructions: '', parking_free: true, slots: ['08:00–17:00'], version: 1 }
-const product = (id, name, banquet, minimum_quantity) => ({ id, name, banquet, minimum_quantity, description: 'Testovací pečivo', category: 'Slané', tag: '', weight: '30 g', ingredients: 'Pečivo', allergens: '1', image: '/images/brunch-spread.webp', active: true, stock: null, variants: [], vegan: false, version: 1, price_cents: 1000 })
+const product = (id, name, banquet, minimum_quantity) => ({ id, name, banquet, minimum_quantity, description: 'Testovací pečivo', category: 'Slané', tag: '', weight: '30 g', ingredients: 'Pečivo', allergens: '1', image: '/images/brunch-spread.webp', active: true, stock: null, variants: [], version: 1, price_cents: 1000 })
 const products = [product(1, 'Banketní houska se sýrem', true, 10), product(2, 'Banketní houska s lososem', true, 10), product(3, 'Banketní paštika', true, 10), product(4, 'Běžná houska', false, 0), product(5, 'Koláč s vlastním minimem', false, 5)]
 async function main() {
   const root = path.resolve('dist'), output = path.resolve('output/banquet-storefront-browser')

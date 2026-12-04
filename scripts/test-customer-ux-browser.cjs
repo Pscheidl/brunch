@@ -9,9 +9,9 @@ const fixedNow = new Date('2026-11-21T12:00:00Z')
 const products = [
   { id: 1, name: 'Šunka & sýr', description: 'Čerstvá svačina', stock: 20, price_cents: 3500 },
   { id: 2, name: 'Koláčky', description: 'Malé koláčky pro tým', minimum_quantity: 5, stock: 7, price_cents: 3500 },
-  { id: 3, name: 'Pomerančový fresh', description: 'Čerstvě vymačkaný', category: 'Nápoje', vegan: true, price_cents: 9000 },
+  { id: 3, name: 'Pomerančový fresh', description: 'Čerstvě vymačkaný', category: 'Nápoje', price_cents: 9000 },
   { id: 4, name: 'Sendvičový box', description: 'Vyberte jednu kombinaci náplní', variants: ['Šunka a sýr', 'Zeleninový'], price_cents: 43000 }
-].map(product => ({ category: 'Slané', tag: '', weight: '150 g', ingredients: 'Pečivo, čerstvé suroviny', allergens: '1, 7', image: '/images/brunch-spread.webp', active: true, stock: null, minimum_quantity: 0, variants: [], vegan: false, version: 1, ...product }))
+].map(product => ({ category: 'Slané', tag: '', weight: '150 g', ingredients: 'Pečivo, čerstvé suroviny', allergens: '1, 7', image: '/images/brunch-spread.webp', active: true, stock: null, minimum_quantity: 0, variants: [], version: 1, ...product }))
 const settings = { delivery_fee_cents: 4900, free_delivery_from_cents: 35000, delivery_postal_codes: ['11000', '12000'], online_payment_enabled: false, hero_image: '', hero_image_alt: '', public_contact_email: 'info@example.test', public_contact_phone: '+420 777 123 456', seller_name: 'Testovací pekárna', seller_address: 'Testovací 1', seller_ico: '12345678', delivery_area_label: 'Praha 1 až 5' }
 
 async function main() {

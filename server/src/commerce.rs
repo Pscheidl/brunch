@@ -84,7 +84,6 @@ struct Product {
     tag: String,
     weight: String,
     price_cents: i64,
-    vegan: bool,
     ingredients: String,
     allergens: String,
     image: String,
@@ -113,8 +112,6 @@ struct ProductInput {
     #[serde(default)]
     weight: String,
     price_cents: i64,
-    #[serde(default)]
-    vegan: bool,
     #[serde(default)]
     ingredients: String,
     #[serde(default)]
@@ -248,9 +245,9 @@ async fn create_product(
     let mut tx = state.pool.begin().await?;
     categories::ensure(&mut tx, &input.category).await?;
     let product: Product = sqlx::query_as(
-        "INSERT INTO products(name,description,category,tag,weight,price_cents,vegan,ingredients,allergens,image,active,stock,minimum_quantity,variants,banquet) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *",
+        "INSERT INTO products(name,description,category,tag,weight,price_cents,ingredients,allergens,image,active,stock,minimum_quantity,variants,banquet) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *",
     ).bind(&input.name).bind(&input.description).bind(&input.category).bind(&input.tag)
-        .bind(&input.weight).bind(input.price_cents).bind(input.vegan).bind(&input.ingredients)
+        .bind(&input.weight).bind(input.price_cents).bind(&input.ingredients)
         .bind(&input.allergens).bind(&input.image).bind(input.active).bind(input.stock)
         .bind(input.minimum_quantity.unwrap_or(0)).bind(input.variants.as_deref().unwrap_or(&[])).bind(input.banquet.unwrap_or(false)).fetch_one(&mut *tx).await?;
     sqlx::query("INSERT INTO product_prices(product_id,price_cents,changed_by) VALUES ($1,$2,$3)")
@@ -292,9 +289,9 @@ async fn update_product(
         input.minimum_quantity.unwrap_or(old.minimum_quantity),
     )?;
     let product = sqlx::query_as(
-        "UPDATE products SET name=$2,description=$3,category=$4,tag=$5,weight=$6,price_cents=$7,vegan=$8,ingredients=$9,allergens=$10,image=$11,active=$12,stock=$13,minimum_quantity=COALESCE($14,minimum_quantity),variants=COALESCE($15,variants),banquet=COALESCE($16,banquet),version=version+1,updated_at=now() WHERE id=$1 RETURNING *",
+        "UPDATE products SET name=$2,description=$3,category=$4,tag=$5,weight=$6,price_cents=$7,ingredients=$8,allergens=$9,image=$10,active=$11,stock=$12,minimum_quantity=COALESCE($13,minimum_quantity),variants=COALESCE($14,variants),banquet=COALESCE($15,banquet),version=version+1,updated_at=now() WHERE id=$1 RETURNING *",
     ).bind(id).bind(&input.name).bind(&input.description).bind(&input.category).bind(&input.tag)
-        .bind(&input.weight).bind(input.price_cents).bind(input.vegan).bind(&input.ingredients)
+        .bind(&input.weight).bind(input.price_cents).bind(&input.ingredients)
         .bind(&input.allergens).bind(&input.image).bind(input.active).bind(input.stock)
         .bind(input.minimum_quantity).bind(input.variants).bind(input.banquet).fetch_one(&mut *tx).await?;
     if old.price_cents != input.price_cents {
@@ -1859,7 +1856,6 @@ pub async fn initialize(pool: &PgPool, order_email: &str, seed_demo: bool) -> Ap
                 "Z naší pece",
                 "180 g",
                 11900_i64,
-                false,
                 "Celozrnný kváskový chléb, avokádo, cottage, ředkvička, rukola, citron, semínka.",
                 "Lepek (pšenice, žito), mléko, sezam.",
             ),
@@ -1870,7 +1866,6 @@ pub async fn initialize(pool: &PgPool, order_email: &str, seed_demo: bool) -> Ap
                 "Ranní radost",
                 "220 g",
                 8900,
-                false,
                 "Bílý jogurt, ovesné vločky, med, mandle, maliny, borůvky.",
                 "Mléko, lepek (oves), skořápkové plody (mandle).",
             ),
@@ -1878,10 +1873,9 @@ pub async fn initialize(pool: &PgPool, order_email: &str, seed_demo: bool) -> Ap
                 "Hummus bowl se zeleninou",
                 "Jemný hummus, pečená cizrna a čerstvá zelenina.",
                 "Bowls",
-                "Rostlinné",
+                "",
                 "250 g",
                 12900,
-                true,
                 "Cizrna, sezamová pasta tahini, olivový olej, citron, okurka, mrkev, listový salát.",
                 "Sezam.",
             ),
@@ -1892,7 +1886,6 @@ pub async fn initialize(pool: &PgPool, order_email: &str, seed_demo: bool) -> Ap
                 "Z naší pece",
                 "100 g",
                 6500,
-                true,
                 "Banány, pšeničná mouka, ovesný nápoj, vlašské ořechy, řepkový olej, třtinový cukr, skořice.",
                 "Lepek (pšenice, oves), skořápkové plody (vlašské ořechy).",
             ),
@@ -1903,7 +1896,6 @@ pub async fn initialize(pool: &PgPool, order_email: &str, seed_demo: bool) -> Ap
                 "Z naší pece",
                 "160 g",
                 9900,
-                false,
                 "Celozrnný pšeničný bagel, čerstvý sýr, okurka, klíčky, sezam a lněné semínko.",
                 "Lepek (pšenice), mléko, sezam.",
             ),
@@ -1914,17 +1906,14 @@ pub async fn initialize(pool: &PgPool, order_email: &str, seed_demo: bool) -> Ap
                 "Svěží doušek",
                 "250 ml",
                 6900,
-                true,
                 "Pomerančová šťáva, mrkvová šťáva, zázvor, citronová šťáva.",
                 "Bez alergenů v ukázkové receptuře.",
             ),
         ];
-        for (name, description, category, tag, weight, price, vegan, ingredients, allergens) in
-            products
-        {
+        for (name, description, category, tag, weight, price, ingredients, allergens) in products {
             categories::ensure(&mut tx, category).await?;
-            let id: i64 = sqlx::query_scalar("INSERT INTO products(name,description,category,tag,weight,price_cents,vegan,ingredients,allergens) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id")
-                .bind(name).bind(description).bind(category).bind(tag).bind(weight).bind(price).bind(vegan)
+            let id: i64 = sqlx::query_scalar("INSERT INTO products(name,description,category,tag,weight,price_cents,ingredients,allergens) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id")
+                .bind(name).bind(description).bind(category).bind(tag).bind(weight).bind(price)
                 .bind(ingredients).bind(allergens).fetch_one(&mut *tx).await?;
             sqlx::query("INSERT INTO product_prices(product_id,price_cents) VALUES ($1,$2)")
                 .bind(id)

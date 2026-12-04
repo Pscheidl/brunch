@@ -5,7 +5,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 
-const product = { id: 1, name: 'Testovací svačina', description: 'Test podmínek', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, vegan: false, ingredients: '', allergens: '', image: '', active: true, stock: 99, version: 1 }
+const product = { id: 1, name: 'Testovací svačina', description: 'Test podmínek', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, ingredients: '', allergens: '', image: '', active: true, stock: 99, version: 1 }
 const makeTerms = version => ({ version, title: 'Obchodní podmínky', content: '## 1. Objednávka\n\nObjednávka je závazná.\n\n## 2. Doručení\n\nRozvážíme v pracovní dny.', updated_at: '2026-11-21T12:00:00Z' })
 const out = 'output/terms-browser'
 const errors = []

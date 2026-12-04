@@ -5,7 +5,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 
-const product = { id: 1, name: 'Testovací svačina', description: 'Test termínu', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, vegan: false, ingredients: '', allergens: '', image: '', active: true, stock: 99, version: 1 }
+const product = { id: 1, name: 'Testovací svačina', description: 'Test termínu', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, ingredients: '', allergens: '', image: '', active: true, stock: 99, version: 1 }
 const results = []
 const errors = []
 const out = 'output/delivery-date-safety-browser'

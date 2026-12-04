@@ -6,7 +6,7 @@ const path = require('node:path')
 const http = require('node:http')
 const fixedNow = new Date('2026-11-21T12:00:00Z')
 const initialPickup = { enabled: true, name: 'Mysterium Gaudi · Strahovský stadion', street: 'Původní 12', city: 'Praha', postal_code: '16000', instructions: 'Vchod ze dvora', parking_free: true, slots: ['08:00–10:00', '14:00–16:00'], version: 1 }
-const products = [{ id: 1, name: 'Svačina', description: 'Testovací svačina', category: 'Slané', tag: '', weight: '150 g', ingredients: 'Pečivo, sýr', allergens: '1, 7', image: '/images/brunch-spread.webp', active: true, stock: null, minimum_quantity: 0, variants: [], vegan: false, version: 1, price_cents: 3500 }]
+const products = [{ id: 1, name: 'Svačina', description: 'Testovací svačina', category: 'Slané', tag: '', weight: '150 g', ingredients: 'Pečivo, sýr', allergens: '1, 7', image: '/images/brunch-spread.webp', active: true, stock: null, minimum_quantity: 0, variants: [], version: 1, price_cents: 3500 }]
 async function main() {
   const root = path.resolve('dist'), output = path.resolve('output/pickup-storefront-browser')
   await fs.mkdir(output, { recursive: true })

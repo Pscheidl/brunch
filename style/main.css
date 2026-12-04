@@ -135,12 +135,6 @@ button { border: 0; background: none; }
 .categories button, .filter-chip { min-height: 44px; padding: 9px 18px; border: 1px solid var(--line); border-radius: 30px; font-size: 12px; line-height: 1.5; transition: background .15s, color .15s, border-color .15s; }
 .categories button:hover, .filter-chip:hover { border-color: #bdc9af; }
 .categories button.active, .filter-chip.active, .categories button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: white; }
-.vegan-filter { display: flex; min-height: 44px; align-items: center; gap: 9px; flex-shrink: 0; color: var(--muted); font-size: 12px; cursor: pointer; }
-.vegan-filter .icon { color: var(--accent); width: 16px; height: 16px; }
-.vegan-filter input { position: relative; appearance: none; width: 30px; height: 18px; margin: 0; border-radius: 20px; background: #dce2d4; transition: background .15s; cursor: pointer; }
-.vegan-filter input::after { content: ''; position: absolute; width: 12px; height: 12px; top: 3px; left: 3px; background: var(--surface); border-radius: 50%; box-shadow: 0 1px 3px rgb(0 0 0 / 10%); transition: transform .15s; }
-.vegan-filter input:checked { background: var(--accent); }
-.vegan-filter input:checked::after { transform: translateX(12px); }
 .result-meta { margin-block: -10px 20px; color: #626d5b; font-size: 10px; line-height: 1.5; }
 .product-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 26px; }
 .product-grid > div { min-width: 0; }
@@ -450,7 +444,6 @@ legend { margin-bottom: 9px; padding: 0; font-size: 12px; font-weight: 500; }
   .categories { flex-wrap: nowrap; width: 100%; overflow-x: auto; padding-bottom: 3px; }
   .categories button, .filter-chip { flex-shrink: 0; padding-inline: 12px; }
   .filter-bar { gap: 15px; margin-bottom: 24px; }
-  .vegan-filter { font-size: 11px; }
   .product-grid { gap: 26px 17px; }
   .product-card h3 { font-size: 15px; }
   .product-card p { font-size: 11px; }
@@ -524,8 +517,6 @@ legend { margin-bottom: 9px; padding: 0; font-size: 12px; font-weight: 500; }
 @media (forced-colors: active) {
   .hero h1 span, .hero h1 em { background: none; color: CanvasText; }
   .hero-visual::before { display: none; }
-  .vegan-filter input { appearance: auto; }
-  .vegan-filter input::after { display: none; }
 }
 
 .app-loading { min-height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 22px; padding: 32px; text-align: center; }

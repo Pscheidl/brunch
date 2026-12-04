@@ -27,9 +27,9 @@ async function main() {
   const savedProducts = []
   let categories = [{ id: 1, name: 'Slané', product_count: 1, version: 1 }, { id: 2, name: 'Sladké', product_count: 1, version: 1 }]
   let products = [
-    { id: 1, name: 'Šunka & sýr', description: 'Čerstvá svačina', category: 'Slané', weight: '66 g', ingredients: 'Pečivo, šunka, sýr', allergens: 'Lepek, mléko', price_cents: 3500, minimum_quantity: 0, stock: null, active: true, vegan: false, image: '', version: 1, variants: [] },
-    { id: 2, name: 'Koláčky', description: 'Tvarohová náplň. Minimální odběr činí 30 kusů.', category: 'Sladké', weight: '40', ingredients: '', allergens: '', price_cents: 3500, minimum_quantity: 0, stock: null, active: true, vegan: false, image: '', version: 1, variants: [] },
-    { id: 3, name: 'Archivované ovoce', description: 'Jablka a hrušky', category: '', weight: '100 g', ingredients: 'Jablka a hrušky', allergens: 'Bez alergenů', price_cents: 5500, minimum_quantity: 0, stock: 0, active: false, vegan: true, image: '', version: 1, variants: [] }
+    { id: 1, name: 'Šunka & sýr', description: 'Čerstvá svačina', category: 'Slané', weight: '66 g', ingredients: 'Pečivo, šunka, sýr', allergens: 'Lepek, mléko', price_cents: 3500, minimum_quantity: 0, stock: null, active: true, image: '', version: 1, variants: [] },
+    { id: 2, name: 'Koláčky', description: 'Tvarohová náplň. Minimální odběr činí 30 kusů.', category: 'Sladké', weight: '40', ingredients: '', allergens: '', price_cents: 3500, minimum_quantity: 0, stock: null, active: true, image: '', version: 1, variants: [] },
+    { id: 3, name: 'Archivované ovoce', description: 'Jablka a hrušky', category: '', weight: '100 g', ingredients: 'Jablka a hrušky', allergens: 'Bez alergenů', price_cents: 5500, minimum_quantity: 0, stock: 0, active: false, image: '', version: 1, variants: [] }
   ]
   let settings = { hero_image: '', hero_image_alt: '', version: 1, public_contact_email: '', public_contact_phone: '', seller_name: '', seller_address: '', seller_ico: '', delivery_area_label: '' }
   let requests = [{ id: 'request-1', order_id: 'order-1', order_number: 'BE-TEST', email: 'customer@example.test', kind: 'change', message: 'Prosím jiné patro <img src=x onerror=alert(1)>', status: 'pending', response: '', version: 1, created_at: '2026-11-21T10:00:00Z', resolved_at: null }]
@@ -108,6 +108,7 @@ async function main() {
     await page.getByRole('button', { name: 'Vymazat hledání', exact: true }).click()
     assert.equal(await page.locator('tbody tr').count(), 3)
     await row('Koláčky').getByRole('button', { name: 'Upravit', exact: true }).click()
+    assert.equal(await page.getByLabel('Vegan', { exact: true }).count(), 0)
     assert.equal(await page.getByLabel('Kategorie', { exact: true }).evaluate(node => node.tagName), 'SELECT')
     assert.deepEqual(await page.getByLabel('Kategorie', { exact: true }).locator('option').allTextContents(), ['Bez kategorie', 'Sladké', 'Slané'])
     assert.equal(await page.getByLabel('Kategorie', { exact: true }).inputValue(), 'Sladké')
@@ -121,6 +122,7 @@ async function main() {
     await page.getByLabel('Kategorie', { exact: true }).selectOption('Slané')
     await page.getByRole('button', { name: 'Uložit zboží', exact: true }).click()
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    assert.equal(Object.hasOwn(savedProducts.at(-1), 'vegan'), false)
     assert.equal(savedProducts.at(-1).category, 'Slané')
     assert.equal(savedProducts.at(-1).minimum_quantity, 30)
     assert.deepEqual(savedProducts.at(-1).variants, ['Tvarohové', 'Makové'])

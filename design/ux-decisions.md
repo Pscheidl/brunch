@@ -4,6 +4,8 @@ Historický záznam návrhu k 9. 10. 2026. První etapa ověřovala výběr sva�
 
 Od 21. 11. 2026 nákup nevyžaduje přihlášení ani samostatný registrační formulář. První úspěšně uložená objednávka automaticky vytvoří účet bez hesla a všechny objednávky se přiřazují podle e-mailu, včetně dřívějších nákupů bez přihlášení. Přístup k historii vyžaduje ověření jednorázového odkazu z e-mailu. Samotný nákup zákazníka nepřihlásí.
 
+Od 4. 12. 2026 je filtr „Jen rostlinné“ odstraněný z nabídky a označení Vegan z administrace produktů. Kategorie, složení a alergeny zůstávají dostupné. Níže uvedené záznamy testů rostlinného filtru popisují původní prototyp.
+
 ## Vzhled a hlavní cesta
 
 Přebíráme základ projektu `obecni-web`: Leptos a lokální písmo Geist, jemné linky a světlé plochy. Aktuální paleta kombinuje elegantní bílý základ (#ffffff), teplou olivovou (#5d7144), světlou šalvěj (#edf2e5) a meruňkový doplněk (#f4cfae). Hlavní text používá #293025 a vedlejší #626d5b. Olivová vede hlavní akce a vybrané možnosti. Jemný přechod ze šalvěje do světlé meruňkové propojuje doručovací panel a banner pro kanceláře, podobné barvy rámují fotografii. Nadpis přechází z olivové do teplého odstínu #817344. Meruňková doplňuje logo, sluneční ikonu a štítky produktů. Fotografie jídla, větší produktové karty a přímé ovládání množství přizpůsobují tento základ pekárně.
