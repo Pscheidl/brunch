@@ -8,21 +8,19 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{
-    DynamicImage, GenericImageView, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits,
-    imageops::FilterType,
-};
+use image::{GenericImageView, ImageEncoder, ImageFormat};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::io::{Cursor, Write};
+use std::{
+    io::{Seek, Write},
+    process::{Command, Stdio},
+};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-const MAX_SOURCE: usize = 40 * 1024 * 1024;
+const MAX_SOURCE: usize = 80 * 1024 * 1024;
 const MAX_ENCODED: usize = MAX_SOURCE.div_ceil(3) * 4;
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
-const MAX_DIMENSION: u32 = 16_384;
-const MAX_PIXELS: u64 = 52_000_000;
 const DISPLAY_DIMENSION: u32 = 1440;
 // The application shares a 640 MiB container with checkout and the mail worker.
 static IMAGE_WORKERS: Semaphore = Semaphore::const_new(1);
@@ -65,11 +63,19 @@ impl Write for BoundedOutput {
     }
 }
 
-fn sanitize_image(source: &[u8]) -> ApiResult<SanitizedImage> {
+fn processing_error(error: std::io::Error) -> ApiError {
+    tracing::error!(%error, "Image thumbnail processor failed");
+    ApiError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Obrázek se nepodařilo zpracovat.",
+    )
+}
+
+fn sanitize_image(source: Bytes) -> ApiResult<SanitizedImage> {
     if source.is_empty() || source.len() > MAX_SOURCE {
-        return Err(ApiError::bad_request("Obrázek smí mít nejvýše 40 MB."));
+        return Err(ApiError::bad_request("Obrázek smí mít nejvýše 80 MiB."));
     }
-    let format = image::guess_format(source)
+    let format = image::guess_format(&source)
         .map_err(|_| ApiError::bad_request("Vyberte skutečný obrázek JPEG, PNG nebo WebP."))?;
     if !matches!(
         format,
@@ -79,38 +85,35 @@ fn sanitize_image(source: &[u8]) -> ApiResult<SanitizedImage> {
             "Podporovány jsou pouze obrázky JPEG, PNG a WebP.",
         ));
     }
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_DIMENSION);
-    limits.max_image_height = Some(MAX_DIMENSION);
-    limits.max_alloc = Some(224 * 1024 * 1024);
-    let mut reader = ImageReader::with_format(Cursor::new(source), format);
-    reader.limits(limits.clone());
-    let mut decoder = reader
-        .into_decoder()
-        .map_err(|_| ApiError::bad_request("Obrázek je poškozený nebo má příliš velké rozměry."))?;
-    let (width, height) = decoder.dimensions();
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
+    // A seekable, automatically unlinked input lets libvips shrink while decoding.
+    // Release the compressed upload before starting the native image processor.
+    let mut input = tempfile::tempfile().map_err(processing_error)?;
+    input.write_all(&source).map_err(processing_error)?;
+    drop(source);
+    input.rewind().map_err(processing_error)?;
+    let thumbnail = Command::new("vips")
+        .args([
+            "thumbnail",
+            "/dev/stdin",
+            ".png[strip,bitdepth=8,compression=1]",
+            &DISPLAY_DIMENSION.to_string(),
+            "--size=down",
+            "--fail-on=error",
+            "--vips-concurrency=1",
+            "--vips-cache-max=0",
+        ])
+        .stdin(input)
+        .stderr(Stdio::null())
+        .output()
+        .map_err(processing_error)?;
+    if !thumbnail.status.success() {
         return Err(ApiError::bad_request(
-            "Obrázek smí mít nejvýše 16 384 pixelů na straně a 52 megapixelů.",
+            "Obrázek nelze načíst. Zvolte jiný soubor.",
         ));
     }
-    limits
-        .reserve(decoder.total_bytes())
-        .and_then(|()| decoder.set_limits(limits))
-        .map_err(|_| ApiError::bad_request("Obrázek má pro zpracování příliš velké rozměry."))?;
-    let orientation = decoder
-        .orientation()
-        .map_err(|_| ApiError::bad_request("Obrázek obsahuje neplatné údaje o otočení."))?;
-    let mut decoded = DynamicImage::from_decoder(decoder)
-        .map_err(|_| ApiError::bad_request("Obrázek nelze bezpečně načíst. Zvolte jiný soubor."))?;
-    // Pre-shrink large originals to bound the temporary buffers used by Lanczos resampling.
-    if width.max(height) > 2 * DISPLAY_DIMENSION {
-        decoded = decoded.thumbnail(2 * DISPLAY_DIMENSION, 2 * DISPLAY_DIMENSION);
-    }
-    if decoded.width().max(decoded.height()) > DISPLAY_DIMENSION {
-        decoded = decoded.resize(DISPLAY_DIMENSION, DISPLAY_DIMENSION, FilterType::Lanczos3);
-    }
-    decoded.apply_orientation(orientation);
+    // Only the small, oriented thumbnail is materialized in the server process.
+    let decoded = image::load_from_memory_with_format(&thumbnail.stdout, ImageFormat::Png)
+        .map_err(|error| processing_error(std::io::Error::other(error)))?;
     let (width, height) = (decoded.width(), decoded.height());
     let mut output = BoundedOutput::default();
     let content_type;
@@ -149,7 +152,7 @@ fn legacy_json_image(body: Bytes) -> ApiResult<Bytes> {
         return Err(ApiError::bad_request("Neplatný název obrázku."));
     }
     if input.content_base64.len() > MAX_ENCODED {
-        return Err(ApiError::bad_request("Obrázek smí mít nejvýše 40 MB."));
+        return Err(ApiError::bad_request("Obrázek smí mít nejvýše 80 MiB."));
     }
     STANDARD
         .decode(input.content_base64)
@@ -164,12 +167,10 @@ async fn upload(State(state): State<AppState>, request: Request) -> ApiResult<Js
         .headers()
         .get(header::CONTENT_TYPE)
         .is_some_and(|value| value == "application/octet-stream");
-    let permit = IMAGE_WORKERS.try_acquire().map_err(|_| {
-        ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Právě zpracováváme jiné obrázky. Zkuste to za chvíli.",
-        )
-    })?;
+    let permit = IMAGE_WORKERS
+        .acquire()
+        .await
+        .expect("static semaphore is never closed");
     let limit = if binary {
         MAX_SOURCE
     } else {
@@ -178,7 +179,7 @@ async fn upload(State(state): State<AppState>, request: Request) -> ApiResult<Js
     let body = to_bytes(request.into_body(), limit).await.map_err(|_| {
         ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
-            "Obrázek smí mít nejvýše 40 MB.",
+            "Obrázek smí mít nejvýše 80 MiB.",
         )
     })?;
     let sanitized = tokio::task::spawn_blocking(move || {
@@ -189,7 +190,7 @@ async fn upload(State(state): State<AppState>, request: Request) -> ApiResult<Js
         } else {
             legacy_json_image(body)?
         };
-        sanitize_image(&source)
+        sanitize_image(source)
     })
     .await
     .map_err(|_| {
@@ -264,13 +265,12 @@ mod tests {
             .unwrap();
         encoder.encode_image(&rgb).unwrap();
         source.resize(MAX_SOURCE, 0);
-        let result = sanitize_image(&source).unwrap();
+        let result = sanitize_image(Bytes::from(source)).unwrap();
         assert_eq!(result.content_type, "image/jpeg");
         assert!(result.data.len() < 100_000);
         let img = image::load_from_memory(&result.data).unwrap();
         assert_eq!(img.dimensions(), (360, 1440));
         assert!(!result.data.windows(6).any(|part| part == b"Exif\0\0"));
-        source.push(0);
-        assert!(sanitize_image(&source).is_err());
+        assert!(sanitize_image(Bytes::from(vec![0; MAX_SOURCE + 1])).is_err());
     }
 }

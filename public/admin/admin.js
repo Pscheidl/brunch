@@ -1,5 +1,9 @@
 'use strict'
 
+const imageUploadLimitMiB = 80
+const imageUploadHint = `JPG, PNG nebo WebP do ${imageUploadLimitMiB} MiB. Větší snímky zmenšíme na 1 440 px na delší straně při zachování poměru stran.`
+const imageUploadSizeError = `Fotografie je příliš velká. Vyberte soubor do ${imageUploadLimitMiB} MiB.`
+
 const content = document.querySelector('#content')
 const nav = document.querySelector('#navigation')
 const identity = document.querySelector('#identity')
@@ -464,13 +468,13 @@ function productDialog(product, categories) {
   }
   imageField.addEventListener('change', showPreview)
   showPreview()
-  const uploadStatus = el('p', { class: 'hint', role: 'status' }, 'JPG, PNG nebo WebP do 40 MB. Delší stranu automaticky zmenšíme na nejvýše 1 440 px.')
+  const uploadStatus = el('p', { class: 'hint', role: 'status' }, imageUploadHint)
   const upload = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', 'aria-label': 'Nahrát fotografii' })
   upload.addEventListener('change', async () => {
     const file = upload.files[0]
     if (!file) return
-    if (file.size > 40 * 1024 * 1024) {
-      uploadStatus.textContent = 'Fotografie je příliš velká. Vyberte soubor do 40 MB.'
+    if (file.size > imageUploadLimitMiB * 1024 * 1024) {
+      uploadStatus.textContent = imageUploadSizeError
       uploadStatus.className = 'error'
       upload.value = ''
       return

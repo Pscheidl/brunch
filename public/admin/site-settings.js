@@ -18,7 +18,7 @@ async function siteSettingsPage() {
   const image = el('img', { src: selectedImage || defaultImage, alt: altInput.value, width: 1536, height: 1024 })
   const preview = el('figure', { class: 'hero-settings-preview' }, image,
     el('figcaption', { class: 'hint' }, 'Náhled hlavní fotografie. Výřez se přizpůsobí velikosti obrazovky.'))
-  const uploadStatus = el('p', { class: 'hint', role: 'status', id: 'hero-upload-status' }, 'JPG, PNG nebo WebP do 40 MB. Fotografii při nahrání automaticky zmenšíme a zkomprimujeme.')
+  const uploadStatus = el('p', { class: 'hint', role: 'status', id: 'hero-upload-status' }, imageUploadHint)
   const upload = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', 'aria-label': 'Nahrát hlavní fotografii', 'aria-describedby': 'hero-upload-status' })
   const submit = el('button', { type: 'submit', class: 'button primary' }, 'Uložit a zveřejnit')
   const reset = button('Použít výchozí fotografii', () => {
@@ -86,8 +86,8 @@ async function siteSettingsPage() {
     const file = upload.files[0]
     if (!file) return
     clearError()
-    if (file.size > 40 * 1024 * 1024) {
-      uploadStatus.textContent = 'Fotografie je příliš velká. Vyberte soubor do 40 MB.'
+    if (file.size > imageUploadLimitMiB * 1024 * 1024) {
+      uploadStatus.textContent = imageUploadSizeError
       uploadStatus.className = 'error'
       uploadStatus.setAttribute('role', 'alert')
       upload.value = ''

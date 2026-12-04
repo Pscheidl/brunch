@@ -22,7 +22,7 @@ Na `/admin/` se správce přihlásí e-mailem a heslem. Účty a oprávnění js
 Sekce **Administrátoři** umožňuje přidat správce podle e-mailu a hesla, nastavit nové heslo a odebrat oprávnění. Posledního správce nelze odebrat ani při souběžných požadavcích. Změna hesla nebo odebrání oprávnění okamžitě ukončí jeho relace. Zákaznický účet a objednávky se nemažou. Novému správci předejte přístupové údaje bezpečně, aplikace hesla neposílá e-mailem.
 
 - **Zboží a ceny** umožňuje správu nabídky, skladu, složení, alergenů i archivaci. Minimální odběr je 0 až 99 kusů. Při hodnotě 0 přidá zákazník první kus, při vyšším minimu rovnou nastavené množství. Prázdná hodnota skladu znamená neomezenou dostupnost.
-- K produktu lze nahrát JPEG, PNG nebo WebP do 40 MiB. Server upraví orientaci a zmenší snímek na nejvýše 1 440 px na delší straně. Neprůhledné fotografie uloží jako JPEG v kvalitě 88, průhledné jako PNG. Změny cen mají historii. Starší objednávky si uchovají původní název, cenu a dopravu.
+- Produktové i hlavní fotografie lze nahrát ve formátu JPEG, PNG nebo WebP do 80 MiB. Server upraví orientaci a při zachování poměru stran zmenší snímek na nejvýše 1 440 px na delší straně. Neprůhledné fotografie uloží jako JPEG v kvalitě 88, průhledné jako PNG. Změny cen mají historii. Starší objednávky si uchovají původní název, cenu a dopravu.
 - V sekci **Kategorie** lze založit nebo přejmenovat kategorii i odstranit kategorii se zbožím. Přejmenování se promítne do přiřazených položek. Po odstranění zůstanou všechny položky v katalogu bez kategorie.
 - V sekci **Objednávky** lze vyhledávat a filtrovat, zobrazit kontakt a doručení, evidovat úhradu a měnit stav. Zaškrtnutím více objednávek ve stejném stavu je přesunete společně. Při hromadném dokončení dobírek potvrďte převzetí plateb. Pokud některou z vybraných objednávek mezitím někdo změnil, obnovte výběr.
 - Před vystavením první faktury vyplňte sekci **Fakturační údaje**. V detailu objednávky doplňte odběratele, datum plnění a splatnost. Plátce DPH zadá sazbu u každé položky a účtované dopravy. Vystavenou fakturu s vlastním číslem můžete kdykoli znovu otevřít, vytisknout nebo uložit jako PDF přes tiskový dialog.
@@ -39,7 +39,7 @@ Platba při doručení přejde rovnou do stavu „Přijata“. Online objednávk
 
 ## Místní spuštění
 
-Potřebujete Rust podle `rust-toolchain.toml`, Trunk 0.21.14 a PostgreSQL 18. Pro místní databázi a zachytávání e-mailů je připraven Docker Compose:
+Potřebujete Rust podle `rust-toolchain.toml`, Trunk 0.21.14 a PostgreSQL 18. Pro nahrávání fotografií a testy jejich zpracování potřebuje backend také nástroje libvips v `PATH` (na Debianu a Ubuntu balíček `libvips-tools`). Pro místní databázi a zachytávání e-mailů je připraven Docker Compose:
 
 ```bash
 cp .env.example .env

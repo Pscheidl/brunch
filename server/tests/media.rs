@@ -9,6 +9,8 @@ use std::{io::Cursor, str::FromStr, sync::Arc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+const UPLOAD_LIMIT: usize = 80 * 1024 * 1024;
+
 struct Fixture {
     url: String,
     pool: PgPool,
@@ -147,12 +149,13 @@ async fn uploads_real_formats_strips_trailing_data_and_serves_immutable_public_i
         STANDARD.encode(&source).len() > 64 * 1024,
         "exercise route-specific body limit"
     );
+    let expected_pixels = image::load_from_memory(&source).unwrap().to_rgba8();
     source.extend_from_slice(b"PRIVATE-TRAILING-METADATA");
-    source.resize(40 * 1024 * 1024, 0);
+    source.resize(UPLOAD_LIMIT, 0);
     let response = admin
         .post(format!("{}/api/admin/images", fixture.url))
         .header("content-type", "application/octet-stream")
-        .body(source.clone())
+        .body(source)
         .send()
         .await
         .unwrap();
@@ -183,7 +186,7 @@ async fn uploads_real_formats_strips_trailing_data_and_serves_immutable_public_i
     );
     assert_eq!(
         image::load_from_memory(&stored).unwrap().to_rgba8(),
-        image::load_from_memory(&source).unwrap().to_rgba8()
+        expected_pixels
     );
     let cached = public
         .get(format!("{}{path}", fixture.url))
@@ -259,7 +262,7 @@ async fn uploads_real_formats_strips_trailing_data_and_serves_immutable_public_i
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL and local PostgreSQL"]
-async fn image_upload_rejects_unauthorized_svg_invalid_data_size_and_dimensions() {
+async fn image_upload_rejects_unauthorized_svg_invalid_data_and_oversized_files() {
     let fixture = Fixture::new().await;
     let admin = fixture.client(Some("admin@example.test")).await;
     let customer = fixture.client(Some("customer@example.test")).await;
@@ -278,7 +281,6 @@ async fn image_upload_rejects_unauthorized_svg_invalid_data_size_and_dimensions(
         b"GIF89a0123456789".to_vec(),
         b"\x89PNG\r\n\x1a\ncorrupted".to_vec(),
         Vec::new(),
-        png(16_385, 1, false),
     ];
     for bytes in invalid {
         let response = fixture.upload(&admin, &bytes).await;
@@ -297,7 +299,7 @@ async fn image_upload_rejects_unauthorized_svg_invalid_data_size_and_dimensions(
     let oversized = admin
         .post(format!("{}/api/admin/images", fixture.url))
         .header("content-type", "application/octet-stream")
-        .body(vec![0; 40 * 1024 * 1024 + 1])
+        .body(vec![0; UPLOAD_LIMIT + 1])
         .send()
         .await
         .unwrap();
@@ -313,5 +315,37 @@ async fn image_upload_rejects_unauthorized_svg_invalid_data_size_and_dimensions(
         .await
         .unwrap();
     assert_eq!(count, 0, "rejected uploads must not create database images");
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL and local PostgreSQL"]
+async fn resizes_54_megapixel_panorama_and_preserves_aspect_ratio() {
+    let fixture = Fixture::new().await;
+    let admin = fixture.client(Some("admin@example.test")).await;
+    let (width, height) = (18_000_u32, 3_000_u32);
+    let mut source = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut source)
+        .write_image(
+            &vec![127; width as usize * height as usize],
+            width,
+            height,
+            image::ExtendedColorType::L8,
+        )
+        .unwrap();
+    let uploaded = fixture.upload(&admin, &source).await;
+    let status = uploaded.status();
+    let body = uploaded.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let image: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let stored = admin
+        .get(format!("{}{}", fixture.url, image["url"].as_str().unwrap()))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let decoded = image::load_from_memory(&stored.bytes().await.unwrap()).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (1440, 240));
     fixture.close().await;
 }

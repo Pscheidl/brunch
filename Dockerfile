@@ -9,7 +9,7 @@ COPY rust-toolchain.toml ./
 RUN rustup target add wasm32-unknown-unknown
 
 FROM toolchain AS frontend-tools
-RUN --mount=type=cache,id=brunch-cargo-registry,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=brunch-cargo-registry,sharing=locked,target=/usr/local/cargo/registry \
     cargo install trunk --locked --version 0.21.14 \
     && cargo install wasm-bindgen-cli --locked --version 0.2.129
 
@@ -19,7 +19,7 @@ COPY src/ src/
 COPY style/ style/
 COPY public/ public/
 COPY scripts/build.sh scripts/trunk.sh scripts/externalize-bootstrap.py scripts/check-pages.py scripts/
-RUN --mount=type=cache,id=brunch-cargo-registry,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=brunch-cargo-registry,sharing=locked,target=/usr/local/cargo/registry \
     --mount=type=cache,id=brunch-wasm-target,target=/build/target \
     ./scripts/build.sh --public-url / \
     && python3 scripts/check-pages.py --dist dist --public-url / \
@@ -32,7 +32,7 @@ COPY server/Cargo.toml server/Cargo.lock server/
 COPY src/working_day.rs src/working_day.rs
 COPY server/src/ server/src/
 COPY server/migrations/ server/migrations/
-RUN --mount=type=cache,id=brunch-cargo-registry,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=brunch-cargo-registry,sharing=locked,target=/usr/local/cargo/registry \
     --mount=type=cache,id=brunch-backend-target,target=/build/server/target \
     cargo build --locked --release --manifest-path server/Cargo.toml \
     && mkdir -p /out \
@@ -43,7 +43,7 @@ ARG SOURCE_REVISION=unknown
 LABEL org.opencontainers.image.title="Brunch Era" \
       org.opencontainers.image.revision="$SOURCE_REVISION"
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl libvips-tools \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 brunch \
     && useradd --uid 10001 --gid brunch --no-create-home --shell /usr/sbin/nologin brunch

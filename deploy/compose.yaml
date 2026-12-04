@@ -45,6 +45,7 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs: ["/tmp:size=16m,mode=1777"]
     environment:
+      TMPDIR: /var/tmp
       APP_ENV: ${APP_ENV:?Set APP_ENV}
       ALLOW_PUBLIC_IP: ${ALLOW_PUBLIC_IP:-false}
       # Safe only while app has no published ports and Caddy replaces this header.
@@ -70,6 +71,7 @@ services:
       TEYA_WEBHOOK_PREVIOUS_PUBLIC_KEY_FILE: ${TEYA_WEBHOOK_PREVIOUS_PUBLIC_KEY_FILE:-}
       RUST_LOG: brunch_server=info,tower_http=warn
     volumes:
+      - image_scratch:/var/tmp
       - type: bind
         source: ${SECRETS_DIR:-/etc/brunch/secrets}
         target: /run/brunch-secrets
@@ -120,5 +122,6 @@ networks:
 
 volumes:
   postgres_data:
+  image_scratch:
   caddy_data:
   caddy_config:

@@ -46,7 +46,9 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     tmpfs: ["/tmp:size=16m,mode=1777"]
+    volumes: [image_scratch:/var/tmp]
     environment:
+      TMPDIR: /var/tmp
       APP_ENV: preview
       BIND_ADDR: 0.0.0.0:3100
       PUBLIC_URL: http://127.0.0.1:3100
@@ -120,4 +122,5 @@ networks:
 
 volumes:
   postgres_data:
+  image_scratch:
   mailpit_data:

@@ -96,6 +96,17 @@ sql() {
 [[ "$(sql 'SELECT bool_and(success) FROM _sqlx_migrations')" == t ]]
 compose exec -T app curl --fail --silent --show-error http://127.0.0.1:3100/api/health |
   python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status":"ok"}'
+# Exercise the installed decoder and its disk-backed input as the application user.
+compose exec -T app sh -ec '
+  work=$(mktemp -d)
+  trap '\''rm -rf "$work"'\'' EXIT
+  cp /app/dist/images/brunch-spread.webp "$work/source.webp"
+  truncate -s 80M "$work/source.webp"
+  vips thumbnail /dev/stdin ".png[strip,bitdepth=8,compression=1]" 1440 \
+    --size=down --fail-on=error <"$work/source.webp" >"$work/thumbnail.png"
+  test "$(vipsheader -f width "$work/thumbnail.png")" -le 1440
+  test "$(vipsheader -f height "$work/thumbnail.png")" -le 1440
+'
 # Verify both the packaged files and every HTTP response against the release manifest.
 compose exec -T app sh -ec '
   cd /app

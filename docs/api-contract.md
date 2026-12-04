@@ -24,7 +24,7 @@ Administrator passwords use Argon2id with 19 MiB memory, two iterations, one lan
 
 ## Images
 
-- POST `/api/admin/images` (admin only) raw file body with `Content-Type: application/octet-stream` (legacy JSON `{filename,content_base64}` also accepted) -> `{url:"/api/images/{uuid}"}`. Source JPEG/PNG/WebP up to 40 MiB, 16,384 px per side and 52 megapixels. Server fits the image within 1,440 × 1,440 px, applies EXIF orientation, preserves transparency and stores immutable JPEG (quality 88) or PNG without source metadata in PostgreSQL.
+- POST `/api/admin/images` (admin only) raw file body with `Content-Type: application/octet-stream` (legacy JSON `{filename,content_base64}` also accepted) -> `{url:"/api/images/{uuid}"}`. Source JPEG/PNG/WebP up to 80 MiB per file. Server preserves the aspect ratio when scaling larger images to fit within 1,440 × 1,440 px, applies EXIF orientation, preserves transparency and stores immutable JPEG (quality 88) or PNG without source metadata in PostgreSQL.
 - GET `/api/images/{uuid}` publicly returns sanitized JPEG/PNG, immutable one-year cache and ETag support.
 
 ## Admin (session is_admin required for every endpoint)

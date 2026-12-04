@@ -83,17 +83,17 @@ async function main() {
 
     await input().evaluate(node => {
       const files = new DataTransfer()
-      files.items.add(new File([new Uint8Array(40 * 1024 * 1024 + 1)], 'too-large.jpg', { type: 'image/jpeg' }))
+      files.items.add(new File([new Uint8Array(80 * 1024 * 1024 + 1)], 'too-large.jpg', { type: 'image/jpeg' }))
       node.files = files.files
       node.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    await page.getByText('Fotografie je příliš velká. Vyberte soubor do 40 MB.', { exact: true }).waitFor()
+    await page.getByText('Fotografie je příliš velká. Vyberte soubor do 80 MiB.', { exact: true }).waitFor()
     assert.equal(uploads.length, 0, 'Oversized photos never leave the browser')
     assert.equal(await preview().getAttribute('src'), defaultImage)
 
     const failUpload = await beginUpload()
     await page.getByText('Nahrávám a upravuji fotografii…', { exact: true }).waitFor()
-    assert.equal(await page.getByText('Fotografie je příliš velká. Vyberte soubor do 40 MB.', { exact: true }).count(), 0)
+    assert.equal(await page.getByText('Fotografie je příliš velká. Vyberte soubor do 80 MiB.', { exact: true }).count(), 0)
     assert.equal(await page.getByRole('button', { name: 'Uložit a zveřejnit', exact: true }).isDisabled(), true)
     assert.equal(await page.getByRole('button', { name: 'Použít výchozí fotografii', exact: true }).isDisabled(), true)
     assert.equal(await input().isDisabled(), true)
@@ -148,7 +148,7 @@ async function main() {
       await page.screenshot({ path: path.join(output, `editor-${width}.png`), fullPage: true })
     }
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ result: 'passed', checks: ['default photo and description', '40MB local limit', 'clear old upload error', 'pending upload controls', 'failed upload preserves photo', 'binary upload and cropped preview', 'explicit save', 'draft reset and save', 'custom description preserved on replacement', 'version conflict preserves draft', '390px and 320px layouts', 'no browser errors or deletion requests'], screenshots: output }, null, 2))
+    console.log(JSON.stringify({ result: 'passed', checks: ['default photo and description', '80 MiB local limit', 'clear old upload error', 'pending upload controls', 'failed upload preserves photo', 'binary upload and cropped preview', 'explicit save', 'draft reset and save', 'custom description preserved on replacement', 'version conflict preserves draft', '390px and 320px layouts', 'no browser errors or deletion requests'], screenshots: output }, null, 2))
   } finally {
     await browser.close()
     await new Promise(resolve => server.close(resolve))

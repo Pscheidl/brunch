@@ -17,7 +17,7 @@ Při selhání testu může zůstat izolované schéma `brunch_test_<uuid>` pro 
 | Opakovaný požadavek | Stejný klíč a obsah vrátí stejnou objednávku, jiný obsah skončí konfliktem, e-maily se nezdvojí |
 | Souběh | Ze dvou požadavků na poslední kus uspěje jeden, dva souběžné požadavky se stejným klíčem vytvoří jednu objednávku |
 | Cena a historie | Změna ceny má audit, původní objednávka uchová název a cenu, zastaralý součet ani zastaralá verze se nepřepíší |
-| Fotografie | Nahrání a načtení fotografie, skutečný formát obrázku, limit velikosti a rozměrů, odmítnutí SVG a poškozených dat, odstranění metadat |
+| Fotografie | Nahrání a načtení fotografie, skutečný formát obrázku, limit 80 MiB na soubor, automatické zmenšení velkých fotografií při zachování poměru stran, odmítnutí SVG a poškozených dat, odstranění metadat |
 | Sklad a storno | Objednávka rezervuje kusy, storno je vrátí právě jednou, konečný stav nelze znovu otevřít |
 | Registrace a přihlášení | Objednávka založí účet bez přihlášení, ověření e-mailu použije existující účet nebo založí nový, odkaz je jednorázový i při souběhu, prošlý odkaz nefunguje |
 | Relace a oprávnění | Odhlášení a expirace zneplatní relaci, všechny administrační cesty vyžadují správce, požadavky z cizího původu jsou odmítnuty |

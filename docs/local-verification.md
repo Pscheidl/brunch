@@ -48,6 +48,8 @@ PostgreSQL pro toto ověření byl spuštěn nativně z dočasného adresáře `
 
 ## Automatické kontroly
 
+Jednotkové a HTTP testy zpracování fotografií vyžadují nástroje libvips v `PATH`. Na Debianu a Ubuntu je obsahuje balíček `libvips-tools`.
+
 Příkaz pro opakování kompletní sady:
 
 ```bash
