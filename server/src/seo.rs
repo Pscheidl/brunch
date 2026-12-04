@@ -11,6 +11,10 @@ use axum::{
 use sqlx::FromRow;
 use std::fmt::Write;
 
+#[path = "../../src/catalog_description.rs"]
+mod catalog_description;
+use catalog_description::Line;
+
 const HOME_TITLE: &str = "Brunch Era · Dobrá pauza začíná tady";
 const HOME_DESCRIPTION: &str = "Poctivé houstičky z pekárny Mysterium Gaudi podle originální domácí receptury. Čerstvé svačiny.";
 const HEAD_START: &str = "<!--seo-head-start-->";
@@ -304,11 +308,13 @@ fn product_content(html: &mut String, product: &Product, detail: bool, banquet_m
             product.id,
             escape(&product.name)
         );
+        catalog_description_html(html, &product.description);
+    } else {
+        let _ = write!(html, "<p>{}</p>", escape(&product.description));
     }
     let _ = write!(
         html,
-        "<p>{}</p><p class=\"product-meta\">{} {}</p><p class=\"product-price\">{} / ks</p>",
-        escape(&product.description),
+        "<p class=\"product-meta\">{} {}</p><p class=\"product-price\">{} / ks</p>",
         escape(&product.category),
         escape(&product.weight),
         money(product.price_cents)
@@ -358,6 +364,40 @@ fn product_content(html: &mut String, product: &Product, detail: bool, banquet_m
         }
     }
     html.push_str("</div>");
+}
+
+fn catalog_description_html(html: &mut String, text: &str) {
+    html.push_str("<p class=\"catalog-description\">");
+    for line in catalog_description::lines(text) {
+        match line {
+            Line::Body(text) => html.push_str(&escape(text)),
+            Line::Lead(text) => {
+                let _ = write!(
+                    html,
+                    "<span class=\"description-lead\">{}</span>",
+                    escape(text)
+                );
+            }
+            Line::Fillings { label, list } => {
+                let _ = write!(
+                    html,
+                    "<span class=\"description-fillings\"><b>{}</b>",
+                    escape(label)
+                );
+                for item in catalog_description::fillings(list) {
+                    let _ = write!(
+                        html,
+                        "{}<span class=\"description-filling\">{}</span>{}",
+                        escape(item.before),
+                        escape(item.name),
+                        escape(item.after)
+                    );
+                }
+                html.push_str("</span>");
+            }
+        }
+    }
+    html.push_str("</p>");
 }
 
 async fn robots(State(state): State<AppState>) -> Response {

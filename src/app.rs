@@ -4,6 +4,7 @@ use crate::{
         self, Cart, DeliveryOptions, Order, OrderRequest, PaymentRecovery, PaymentResponse,
         Product, RequestedItem, Settings, Terms, User, UserResponse, money,
     },
+    catalog_description::{self, Line},
     delivery_calendar::{
         DeliveryCalendar, date_label, earliest_date, prague_today, selectable_date,
     },
@@ -1264,7 +1265,7 @@ fn Home() -> impl IntoView {
             <Show when=move ||shop.payment_recovery.get().is_some()><div class="page-width api-message" role="status"><p>"Máte uloženou objednávku s online platbou. Ověřte její stav nebo pokračujte v platbě."</p><button class="button secondary" on:click=move |_|shop.resume_payment()>"Otevřít uloženou objednávku"</button></div></Show>
             <section class="hero page-width" aria-labelledby="hero-title"><div class="hero-copy"><div class="eyebrow"><span class="status-dot"></span>"Z PEKÁRNY MYSTERIUM GAUDI"</div><h1 id="hero-title">"Dobrá pauza."<br/><span>"Lepší den."</span></h1><p>"Jedinečné houstičky z pekárny Mysterium Gaudi, pečené podle originální domácí receptury. Poctivý základ našich svačin, doplněný čerstvými surovinami."</p><a class="button primary hero-cta" href="#nabidka">"Vybrat svačiny"</a></div><div class="hero-visual"><HeroPhoto shop/><div class="photo-caption"><span class="caption-icon"><Icon name="sun"/></span><div><strong>"Malá pauza. Velká radost."</strong><span>"Dobré věci si zaslouží svůj čas."</span></div></div><span class="photo-index">"01 / DOBRÉ RÁNO"</span></div></section>
             <div class="page-width"><DeliveryPanel shop/><div class="benefits"><span><Icon name="leaf"/>"Suroviny, které znáte"</span><span><Icon name="sun"/>"Připraveno na vaše ráno"</span><span><Icon name="bag"/>"Pro vás i celý tým"</span></div></div>
-            <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><div><p class="eyebrow">"VAŠE DALŠÍ OBLÍBENÁ SVAČINA"</p><h2 id="catalog-title">"Na co máte chuť?"</h2></div><p class="catalog-note">"Originální houstičky. Domácí receptura. Poctivá chuť."</p></div>
+            <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><h2 id="catalog-title">"Na co máte chuť?"</h2></div>
                 <div class="catalog-team"><span>"Objednáváte s kolegy?"</span><a href="/team/">"Společný košík"<Icon/></a></div>
                 <div class="filter-bar"><div class="categories" role="group" aria-label="Kategorie svačin">{move || {let mut names = vec![String::new()]; for p in shop.products.get() {if !p.category.is_empty() && !names.contains(&p.category) {names.push(p.category);}} names.into_iter().map(move |name| {let active=name.clone(); let pressed=name.clone(); let choose=name.clone(); let label=if name.is_empty() {"Vše".to_owned()} else if name=="Vše" {"Kategorie Vše".to_owned()} else {name}; view! {<button class:active=move ||category.get()==active aria-pressed=move ||category.get()==pressed on:click=move |_|category.set(choose.clone())>{label}</button>}}).collect_view()}}</div></div>
                 <label class="favorite-filter"><input type="checkbox" prop:checked=move ||only_favorites.get() on:change=move |ev|only_favorites.set(event_target_checked(&ev))/>{"Moje oblíbené"}</label><label class="catalog-search"><Icon name="bag"/><input type="search" aria-label="Hledat v nabídce" placeholder="Najít oblíbenou svačinu…" prop:value=move ||search.get() on:input=move |ev|search.set(event_target_value(&ev))/></label>
@@ -1345,9 +1346,37 @@ fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
             }>
                 {image}<span class="product-tag">{product.tag}</span><span class="photo-detail">"Složení a alergeny"<Icon name="plus"/></span>
             </a>
-            <FavoriteButton id shop/><div class="product-info"><div class="product-meta">{(!product.category.is_empty()).then(|| view! {<span>{product.category}</span>})}<span>{product.weight}</span>{product.banquet.then(|| view! {<span>"Banketní pečivo"</span>})}{(product.minimum_quantity>1).then(|| view! {<span>{format!("Od {} ks",product.minimum_quantity)}</span>})}</div><h3><a href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}}>{product.name}</a></h3><p>{product.description}</p><div class="product-bottom"><span class="product-price">{money(product.price_cents)}<small>{if product.minimum_quantity.max(1)>1 {format!("{} ks od {}",product.minimum_quantity.max(1),money(product.price_cents.saturating_mul(i64::from(product.minimum_quantity.max(1)))))}else {" / ks".into()}}</small></span><QuantityControl id shop/></div></div>
+            <FavoriteButton id shop/><div class="product-info"><div class="product-meta">{(!product.category.is_empty()).then(|| view! {<span>{product.category}</span>})}<span>{product.weight}</span>{product.banquet.then(|| view! {<span>"Banketní pečivo"</span>})}{(product.minimum_quantity>1).then(|| view! {<span>{format!("Od {} ks",product.minimum_quantity)}</span>})}</div><h3><a href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}}>{product.name}</a></h3>
+                <CatalogDescription text=product.description/>
+                <div class="product-bottom"><span class="product-price">{money(product.price_cents)}<small>{if product.minimum_quantity.max(1)>1 {format!("{} ks od {}",product.minimum_quantity.max(1),money(product.price_cents.saturating_mul(i64::from(product.minimum_quantity.max(1)))))}else {" / ks".into()}}</small></span><QuantityControl id shop/></div></div>
         </article>
     }
+}
+
+#[component]
+fn CatalogDescription(text: String) -> impl IntoView {
+    let content = catalog_description::lines(&text)
+        .map(|line| match line {
+            Line::Lead(text) => {
+                view! { <span class="description-lead">{text.to_owned()}</span> }.into_any()
+            }
+            Line::Body(text) => text.to_owned().into_any(),
+            Line::Fillings { label, list } => {
+                let items = catalog_description::fillings(list)
+                    .map(|item| {
+                        view! {
+                            {item.before.to_owned()}
+                            <span class="description-filling">{item.name.to_owned()}</span>
+                            {item.after.to_owned()}
+                        }
+                    })
+                    .collect_view();
+                view! { <span class="description-fillings"><b>{label.to_owned()}</b>{items}</span> }
+                    .into_any()
+            }
+        })
+        .collect_view();
+    view! { <p class="catalog-description">{content}</p> }
 }
 
 fn ordinary_link_click(event: &leptos::ev::MouseEvent) -> bool {

@@ -164,6 +164,11 @@ button { border: 0; background: none; }
 .product-name { padding: 0; text-align: left; font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
 .product-name:hover { color: var(--accent); }
 .product-card p { margin-top: 8px; min-height: 40px; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.product-card .catalog-description { color: #444d40; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
+.catalog-description .description-lead { display: block; margin-bottom: 4px; font-weight: 500; }
+.catalog-description .description-fillings { display: block; margin-top: 8px; }
+.catalog-description .description-fillings b { font-weight: 600; }
+.catalog-description .description-filling { display: inline-block; max-width: 100%; }
 .product-bottom, .product-footer { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-top: 20px; }
 .product-price, .price { font-family: 'Geist Mono', monospace; font-size: 17px; font-weight: 550; letter-spacing: -.045em; }
 .product-price small, .price small { color: var(--muted); font-family: Geist, sans-serif; font-size: 10px; font-weight: 400; letter-spacing: 0; }

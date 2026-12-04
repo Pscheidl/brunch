@@ -5,6 +5,7 @@ mod address;
 pub mod api;
 pub mod app;
 pub mod catalog;
+mod catalog_description;
 mod delivery_calendar;
 pub mod icons;
 mod working_day;
