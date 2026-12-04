@@ -101,12 +101,6 @@ button { border: 0; background: none; }
 .delivery-price > .icon { width: 24px; height: 24px; color: var(--accent); }
 .delivery-price strong { font-weight: 550; }
 .delivery-price small { display: block; color: var(--muted); font-size: 10px; }
-.benefits { display: grid; grid-template-columns: repeat(3, 1fr); padding-block: 4px 24px; border-bottom: 1px solid var(--line); gap: 25px; }
-.benefit { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 12px; }
-.benefit .icon { color: var(--accent); width: 17px; height: 17px; }
-.benefit strong { color: var(--ink); font-weight: 500; }
-.benefits > span { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 12px; }
-.benefits > span .icon { color: var(--accent); width: 17px; height: 17px; }
 
 .catalog { padding-block: 40px 70px; scroll-margin-top: 35px; }
 .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 25px; margin-bottom: 29px; }
@@ -374,10 +368,6 @@ legend { margin-bottom: 9px; padding: 0; font-size: 12px; font-weight: 500; }
   .delivery-info, .shipping-info { flex-basis: 100%; max-width: none; padding: 13px 0 0; border-top: 1px solid var(--line); font-size: 11px; }
   .delivery-price { flex-basis: 100%; padding: 12px 0 0; border-top: 1px solid var(--line); gap: 9px; }
   .delivery-price small { display: inline; padding-left: 7px; }
-  .benefits { gap: 15px; padding-bottom: 24px; }
-  .benefit { font-size: 10px; gap: 6px; line-height: 1.5; }
-  .benefit .icon { width: 15px; height: 15px; }
-  .benefits > span { gap: 7px; font-size: 10px; line-height: 1.5; }
   .catalog { padding-block: 40px 48px; }
   .section-heading h2, .how-section h2 { font-size: 30px; }
   .section-heading { gap: 20px; }
@@ -419,11 +409,6 @@ legend { margin-bottom: 9px; padding: 0; font-size: 12px; font-weight: 500; }
   .delivery-selector strong { font-size: 10px; }
   .delivery-selector small { font-size: 9px; }
   .delivery-info, .shipping-info { padding-top: 12px; font-size: 10px; }
-  .benefits { gap: 13px; padding-bottom: 24px; }
-  .benefit { flex-direction: column; gap: 7px; font-size: 10px; text-align: center; }
-  .benefit .icon { width: 18px; height: 18px; }
-  .benefits > span { flex-direction: column; gap: 7px; font-size: 10px; text-align: center; }
-  .benefits > span .icon { width: 18px; height: 18px; }
   .catalog { padding-block: 40px 44px; }
   .section-heading { flex-direction: column; align-items: start; gap: 12px; margin-bottom: 24px; }
   .section-heading .eyebrow { margin-bottom: 9px; }
