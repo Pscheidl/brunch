@@ -111,7 +111,9 @@ async function loadTeam() {
       const allocation = node('div', { class: 'allocation' }, node('div', { class: 'row' }, node('h3', {}, entry.name), !team.closed_at ? button('Upravit výběr', () => editEntry(card, team, entry), true) : null), entry.items.length ? items : node('p', { class: 'muted' }, 'Výběr odebrán.'))
       card.append(allocation)
     }
-    if (banquetQuantity > 0 && !team.order_id) card.append(notice(`Banketní pečivo za celý tým: ${banquetQuantity} z ${banquetMinimum} ks. ${banquetQuantity < banquetMinimum ? `Do společného minima přidejte ještě ${banquetMinimum - banquetQuantity} ks banketního pečiva. Druhy můžete kombinovat.` : 'Společné minimum je splněno.'}`, banquetQuantity < banquetMinimum ? '' : 'success'))
+    if (!team.order_id && banquetQuantity > 0 && banquetQuantity < banquetMinimum) {
+      card.append(notice(`Banketní pečivo za celý tým: ${banquetQuantity} z ${banquetMinimum} ks. Do společného minima přidejte ještě ${banquetMinimum - banquetQuantity} ks banketního pečiva. Druhy můžete kombinovat.`))
+    }
     if (!contributions.length) card.append(node('p', { class: 'empty' }, 'Zatím nikdo neodeslal svůj výběr. Pošlete kolegům odkaz.'))
     card.append(node('p', { class: 'total' }, `Zboží podle aktuálních cen: ${money(total)}`), node('p', { class: 'muted' }, 'Cenu dopravy uvidíte při dokončení objednávky.'))
     const actions = node('div', { class: 'actions' }, button('Obnovit výběry', loadTeam, true), button('Vytisknout rozpis', () => window.print(), true))

@@ -1599,11 +1599,11 @@ fn DeliveryDialog(shop: Shop) -> impl IntoView {
 #[component]
 fn BanquetMinimum(shop: Shop) -> impl IntoView {
     view! {
-        <Show when={move ||shop.ready.get() && shop.step.get()!=3 && shop.banquet_quantity()>0}>
-            <div class="banquet-minimum" class:incomplete={move ||shop.banquet_missing()>0} role="status" aria-live="polite" data-banquet-quantity=move ||shop.banquet_quantity() data-banquet-minimum=move ||shop.settings.get().banquet_minimum_quantity>
+        <Show when={move ||shop.ready.get() && shop.step.get()!=3 && shop.banquet_missing()>0}>
+            <div class="banquet-minimum incomplete" role="status" aria-live="polite" data-banquet-quantity=move ||shop.banquet_quantity() data-banquet-minimum=move ||shop.settings.get().banquet_minimum_quantity>
                 <strong>{move ||format!("Banketní pečivo: {} z {} ks",shop.banquet_quantity(),shop.settings.get().banquet_minimum_quantity)}</strong>
-                <p>{move ||if shop.banquet_missing()==0 {"Společné minimum je splněno.".into()} else if shop.attempt.get().is_some() {"Předchozí odeslání ještě nemá potvrzený výsledek. Stejnou objednávku můžete znovu ověřit. Pro novou objednávku platí aktuální minimum.".into()} else {format!("Přidejte ještě {} ks banketního pečiva. Druhy můžete libovolně kombinovat.",shop.banquet_missing())}}</p>
-                <Show when={move ||shop.banquet_missing()>0 && shop.step.get()!=0 && shop.attempt.get().is_none()}>
+                <p>{move ||if shop.attempt.get().is_some() {"Předchozí odeslání ještě nemá potvrzený výsledek. Stejnou objednávku můžete znovu ověřit. Pro novou objednávku platí aktuální minimum.".into()} else {format!("Přidejte ještě {} ks banketního pečiva. Druhy můžete libovolně kombinovat.",shop.banquet_missing())}}</p>
+                <Show when={move ||shop.step.get()!=0 && shop.attempt.get().is_none()}>
                     <button type="button" class="text-button" on:click=move |_|shop.go(0)>"Upravit obsah košíku"</button>
                 </Show>
             </div>

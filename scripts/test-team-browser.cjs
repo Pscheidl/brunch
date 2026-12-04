@@ -122,7 +122,7 @@ async function mock(context, authenticated) {
     await organizer.getByRole('spinbutton', { name: 'Počet: Sendvič', exact: true }).fill('70000')
     await organizer.getByRole('button', { name: 'Uložit výběr', exact: true }).click()
     await organizer.getByText('70000× Sendvič (Sýr)', { exact: true }).waitFor()
-    await organizer.getByText('Banketní pečivo za celý tým: 70000 z 120 ks. Společné minimum je splněno.', { exact: true }).waitFor()
+    assert.equal(await organizer.getByText(/^Banketní pečivo za celý tým:/).count(), 0)
     organizer.once('dialog', dialog => dialog.accept())
     await organizer.getByRole('button', { name: 'Uzavřít výběr kolegů', exact: true }).click()
     await organizer.getByRole('button', { name: 'Přenést do objednávky', exact: true }).waitFor()
