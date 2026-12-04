@@ -165,7 +165,7 @@ button { border: 0; background: none; }
 .product-name:hover { color: var(--accent); }
 .product-card p { margin-top: 8px; min-height: 40px; color: var(--muted); font-size: 12px; line-height: 1.65; }
 .product-card .catalog-description { color: #444d40; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
-.catalog-description .description-lead { display: block; margin-bottom: 4px; font-weight: 500; }
+.catalog-description .description-lead { display: block; margin-bottom: 4px; }
 .catalog-description .description-fillings { display: block; margin-top: 8px; }
 .catalog-description .description-fillings b { font-weight: 600; }
 .catalog-description .description-filling { display: inline-block; max-width: 100%; }
