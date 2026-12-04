@@ -21,7 +21,7 @@
 .checkout-stepper li.complete::after { background: var(--accent); }
 .checkout-stepper button { display: flex; flex-direction: column; align-items: center; gap: 7px; width: 100%; min-height: 56px; padding: 0; border-radius: 6px; color: var(--muted); font-size: 11px; font-weight: 500; }
 .checkout-stepper button:disabled { opacity: 1; cursor: default; }
-.checkout-stepper .step-dot { position: relative; z-index: 1; display: grid; place-items: center; width: 33px; height: 33px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); font-family: 'Geist Mono', monospace; font-size: 11px; }
+.checkout-stepper .step-dot { position: relative; z-index: 1; display: grid; place-items: center; width: 33px; height: 33px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); font-size: 11px; }
 .checkout-stepper .step-dot .icon { width: 16px; height: 16px; }
 .checkout-stepper .current button { color: var(--accent-hover); font-weight: 600; }
 .checkout-stepper .current .step-dot { color: var(--accent); background: var(--tint); border-color: var(--accent); }
@@ -50,7 +50,7 @@
 .street-lookup [role="option"] { padding: 10px 12px; border-radius: 7px; color: var(--ink); font-size: 13px; line-height: 1.5; cursor: pointer; }
 .street-lookup [role="option"]:hover, .street-lookup [aria-selected="true"] { color: var(--accent-hover); background: var(--tint); }
 .checkout-next-total { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin: 0 0 16px; font-size: 12px; color: var(--muted); }
-.checkout-next-total strong { flex-shrink: 0; color: var(--ink); font-family: 'Geist Mono', monospace; font-size: 18px; font-weight: 550; }
+.checkout-next-total strong { flex-shrink: 0; color: var(--ink); font-size: 18px; font-weight: 550; }
 .checkout-dialog .checkout-back { display: flex; align-items: center; justify-content: center; gap: 7px; width: fit-content; min-height: 44px; margin: 7px auto 0; font-size: 11px; }
 .checkout-back .icon { width: 14px; height: 14px; }
 
@@ -81,11 +81,11 @@
 .payment-fee { flex-shrink: 0; color: var(--muted); font-size: 10px; }
 .demo-payment-card { max-width: 310px; margin: 22px auto; padding: 21px; border: 1px solid var(--line); border-radius: 15px; background: var(--fresh-gradient); }
 .demo-card-top, .demo-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
-.demo-card-top { margin-bottom: 23px; color: var(--muted); font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: .07em; }
+.demo-card-top { margin-bottom: 23px; color: var(--muted); font-size: 9px; letter-spacing: .07em; }
 .demo-card-top .icon { width: 25px; height: 25px; color: var(--accent); }
-.demo-card-number { display: block; margin-bottom: 19px; color: var(--ink); font-family: 'Geist Mono', monospace; font-size: 17px; font-weight: 550; white-space: nowrap; }
+.demo-card-number { display: block; margin-bottom: 19px; color: var(--ink); font-size: 17px; font-weight: 550; white-space: nowrap; }
 .demo-card-bottom { color: var(--muted); font-size: 10px; }
-.demo-card-bottom b { padding: 4px 6px; border-radius: 4px; color: var(--warm-ink); background: var(--warm-soft); font-family: 'Geist Mono', monospace; font-size: 8px; letter-spacing: .08em; }
+.demo-card-bottom b { padding: 4px 6px; border-radius: 4px; color: var(--warm-ink); background: var(--warm-soft); font-size: 8px; letter-spacing: .08em; }
 .payment-demo-note { display: flex; align-items: start; gap: 10px; padding: 15px; border-radius: 9px; background: var(--warm-soft); }
 .payment-demo-note .icon { width: 17px; height: 17px; margin-top: 1px; color: var(--warm-ink); }
 .payment-demo-note p { color: var(--muted); font-size: 11px; line-height: 1.75; }

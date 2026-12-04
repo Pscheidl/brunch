@@ -127,7 +127,7 @@ fn error_page(status: StatusCode) -> Response {
         )
     };
     (status, [(header::CACHE_CONTROL, "no-store"), (header::HeaderName::from_static("x-robots-tag"), "noindex")], Html(format!(
-        "<!doctype html><html lang=\"cs\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>{title} | Brunch Era</title></head><body><main><h1>{title}</h1><p>{message}</p><a href=\"/\">Zpět na nabídku</a></main></body></html>"
+        "<!doctype html><html lang=\"cs\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>{title} | Brunch Era</title><link rel=\"preload\" href=\"fonts/manrope.woff2\" as=\"font\" type=\"font/woff2\" crossorigin=\"anonymous\"><link rel=\"stylesheet\" href=\"fonts/manrope.css\"></head><body><main><h1>{title}</h1><p>{message}</p><a href=\"/\">Zpět na nabídku</a></main></body></html>"
     ))).into_response()
 }
 
