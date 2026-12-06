@@ -26,13 +26,20 @@ pub(crate) fn excerpt(text: &str) -> String {
         }
     });
     let sentence = &text[..end.unwrap_or(text.len())];
-    if sentence.chars().count() <= MAX_CHARS {
+    if sentence.len() == text.len() && sentence.chars().count() <= MAX_CHARS {
         return sentence.to_owned();
     }
-    let end = sentence.char_indices().nth(MAX_CHARS - 1).unwrap().0;
+    let sentence = sentence.trim_end_matches(['.', '…']);
+    if sentence.chars().count() <= MAX_CHARS - 3 {
+        return format!("{sentence}...");
+    }
+    let end = sentence.char_indices().nth(MAX_CHARS - 3).unwrap().0;
     let prefix = &sentence[..end];
     let boundary = prefix.rfind(' ').filter(|index| *index > 0).unwrap_or(end);
-    format!("{}…", prefix[..boundary].trim_end())
+    format!(
+        "{}...",
+        prefix[..boundary].trim_end().trim_end_matches(['.', '…'])
+    )
 }
 
 #[cfg(test)]
@@ -43,17 +50,18 @@ mod tests {
     fn keeps_the_first_sentence_or_compound_sentence() {
         assert_eq!(
             excerpt(" Jemný, vláčný a máslový.\nDalší informace."),
-            "Jemný, vláčný a máslový."
+            "Jemný, vláčný a máslový..."
         );
         assert_eq!(
             excerpt("Vyberte si náplň, která vám chutná! Máme další."),
-            "Vyberte si náplň, která vám chutná!"
+            "Vyberte si náplň, která vám chutná!..."
         );
         assert_eq!(
             excerpt("\"Poctivé pečivo.\" Další věta."),
-            "\"Poctivé pečivo.\""
+            "\"Poctivé pečivo.\"..."
         );
         assert_eq!(excerpt("   \n\t "), "");
+        assert_eq!(excerpt("Celý krátký popis."), "Celý krátký popis.");
         assert_eq!(
             excerpt("Krátký\n popis bez tečky"),
             "Krátký popis bez tečky"
@@ -64,7 +72,7 @@ mod tests {
     fn keeps_common_abbreviations_and_decimal_numbers() {
         assert_eq!(
             excerpt("Ochutnejte např. sýr s obsahem 3.5 % tuku. Více zde."),
-            "Ochutnejte např. sýr s obsahem 3.5 % tuku."
+            "Ochutnejte např. sýr s obsahem 3.5 % tuku..."
         );
     }
 
@@ -73,11 +81,11 @@ mod tests {
         let text = "Žitný chléb s čerstvou náplní ".repeat(12);
         let short = excerpt(&text);
         assert!(short.chars().count() <= 120);
-        assert!(short.ends_with('…'));
-        let prefix = short.trim_end_matches('…');
+        assert!(short.ends_with("..."));
+        let prefix = short.strip_suffix("...").unwrap();
         assert!(text.starts_with(prefix));
         assert!(text[prefix.len()..].starts_with(' '));
-        assert_eq!(excerpt(&"ž".repeat(121)), format!("{}…", "ž".repeat(119)));
+        assert_eq!(excerpt(&"ž".repeat(121)), format!("{}...", "ž".repeat(117)));
         assert_eq!(excerpt(&"ž".repeat(120)), "ž".repeat(120));
     }
 }

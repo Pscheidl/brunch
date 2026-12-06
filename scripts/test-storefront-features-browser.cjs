@@ -76,7 +76,7 @@ async function main() {
     const bounds = await photo.boundingBox()
     assert(bounds.height <= 245 && bounds.width / bounds.height > 1.2, 'Product photos share the compact landscape frame')
     assert.equal(await card.locator('.catalog-description').count(), 0, 'Full descriptions stay out of product cards')
-    assert.equal(await card.locator('.product-excerpt').innerText(), 'Čerstvě připravené pečivo.')
+    assert.equal(await card.locator('.product-excerpt').innerText(), 'Čerstvě připravené pečivo...')
     await card.getByRole('link', { name: 'Detail a alergeny', exact: true }).click()
     await page.getByRole('dialog', { name: 'Sendviče pro tým', exact: true }).waitFor()
     assert(await page.locator('.detail-purchase').isVisible())

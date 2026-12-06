@@ -183,7 +183,7 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
         html.contains("<p class=\"product-excerpt\">Čerstvá houstička s bylinkovým sýrem.</p>")
     );
     assert!(
-        html.contains("<p class=\"product-excerpt\">Poctivé pečivo, které potěší každého.</p>")
+        html.contains("<p class=\"product-excerpt\">Poctivé pečivo, které potěší každého...</p>")
     );
     assert!(!html.contains("Další podrobnosti patří pouze do detailu."));
     assert!(html.contains("hero-visual"));
