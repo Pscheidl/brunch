@@ -61,7 +61,7 @@ async function api(path, options = {}) {
     const conflictHint = response.status === 409 && !path.startsWith('/api/admin/administrators')
     const conflictAction = {
       '/api/admin/terms': 'Načtěte aktuální znění tlačítkem Obnovit. Váš rozepsaný text zatím zůstává ve formuláři.',
-      '/api/admin/site-settings': 'Načtěte aktuální nastavení tlačítkem Obnovit. Rozepsané kontaktní údaje zatím zůstávají ve formuláři.',
+      '/api/admin/site-settings': 'Načtěte aktuální nastavení tlačítkem Obnovit. Vybraná fotografie i rozepsaný popis zatím zůstávají ve formuláři.',
       '/api/admin/pickup-settings': 'Načtěte aktuální adresu a časy tlačítkem Obnovit osobní odběr. Rozepsané údaje zatím zůstávají ve formuláři.',
       '/api/admin/settings': 'Načtěte aktuální nastavení tlačítkem Obnovit. Rozepsané údaje zatím zůstávají ve formuláři.'
     }[path] || 'Zavřete okno a načtěte aktuální data tlačítkem Obnovit.'

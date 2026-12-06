@@ -173,9 +173,8 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     assert!(html.contains("Bylinková houstička"));
     assert!(html.contains("Vyprodaná houstička"));
     assert!(!html.contains("Čerstvá houstička s bylinkovým sýrem."));
-    assert!(!html.contains("hero-visual"));
-    assert!(!html.contains("src=\"/images/brunch-spread.webp\""));
-    assert!(html.contains("<h1>Na co máte chuť?</h1>"));
+    assert!(html.contains("hero-visual"));
+    assert!(html.contains("src=\"/images/brunch-spread.webp\""));
     assert!(html.contains(&format!("href=\"/?product={active}\"")));
     assert!(html.contains("/api/images/11111111-1111-4111-8111-111111111111"));
     assert!(html.contains("49,50"));

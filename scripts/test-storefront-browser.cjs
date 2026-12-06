@@ -28,7 +28,6 @@ async function checkout(page, address, payment) {
   await page.locator('[name=street-address]').fill('Testovací 12')
   await page.locator('[name=city]').fill('Praha')
   await page.locator('[name=postal-code]').fill('110 00')
-  await page.locator('.checkout-optional summary').click()
   await page.locator('[name=notes]').fill('3. patro, zvonek Test, předat na recepci.')
   await page.getByRole('button', { name: 'Zkontrolovat objednávku', exact: true }).click()
   await page.locator('[name=terms-accepted]').check()

@@ -62,7 +62,6 @@ async function main() {
     await shop.locator('[name=street-address]').fill('Testovací 12')
     await shop.locator('[name=city]').fill('Test rozvozu')
     await shop.locator('[name=postal-code]').fill(postal)
-    await shop.locator('.checkout-optional summary').click()
     await shop.locator('[name=notes]').fill('Test PSČ, nevyrábět ani nerozvážet.')
   }
   try {

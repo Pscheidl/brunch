@@ -66,7 +66,6 @@ async function main() {
     await form.locator('[name=name]').fill('Jana Odběratelová')
     await form.locator('[name=tel]').fill('+420 777 123 456')
     await form.locator('[name=email]').fill(email)
-    await form.locator('.checkout-optional summary').click()
     await form.locator('[name=notes]').fill(notes)
     await form.locator('[name=checkout-time]').selectOption('08:00–17:00')
     await page.screenshot({ path: path.join(output, 'pickup-contact.png'), fullPage: false })

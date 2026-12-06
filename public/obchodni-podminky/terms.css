@@ -28,33 +28,3 @@ footer { display: flex; align-items: center; justify-content: space-between; gap
 footer p { margin: 0; }
 @media (max-width: 520px) { .page-width { width: calc(100% - 36px); } .page-header { gap: 16px; padding-block: 22px; } .page-header .brand { width: 150px; } .back-link { font-size: 13px; } .document-heading { margin-top: 34px; } }
 @media print { body { font-size: 10.5pt; line-height: 1.5; } .page-width { width: 100%; } .page-header { padding-block: 0 15px; } .page-header .brand { width: 150px; } .back-link, .document-actions, #terms-error, #terms-status, footer { display: none !important; } .document-heading { margin-block: 25px 20px; } h1 { font-size: 25pt; } #terms-content h2, #terms-content h3 { break-after: avoid; } #terms-content p { orphans: 3; widows: 3; } }
-
-@media screen {
-  :root { color-scheme: light; color: #233d29; background: #faf8f3; -webkit-font-smoothing: antialiased; }
-  body { min-width: 320px; }
-  .page-width { width: min(100% - 48px, 960px); }
-  .page-header { min-height: 82px; padding-block: 18px; border-color: #e2e4da; background: white; box-shadow: 0 0 0 100vmax white; clip-path: inset(0 -100vmax); }
-  .page-header .brand { width: 176px; }
-  a { color: #355a3b; }
-  .back-link { padding-block: 10px; font-size: 13px; font-weight: 550; text-decoration: none; }
-  .document-heading { margin-block: 36px 26px; }
-  .eyebrow { color: #667060; font-size: 11px; letter-spacing: .14em; }
-  h1 { font-size: clamp(29px, 4vw, 40px); font-weight: 650; }
-  .document-meta, .status, footer { color: #667060; font-size: 13px; }
-  #terms-content { padding: 10px 28px 20px; border: 1px solid #e2e4da; border-radius: 16px; background: white; font-size: 15px; }
-  #terms-content h2 { font-size: 21px; font-weight: 650; }
-  #terms-content h3 { font-weight: 650; }
-  .error { border-color: #e8c1bc; background: #fff2f0; color: #8b2420; }
-  button { min-height: 44px; padding: 10px 16px; border-color: #e2e4da; border-radius: 10px; color: #233d29; font-size: 13px; font-weight: 650; }
-  button:hover { background: #eaf0e2; }
-  .document-actions { border-color: #e2e4da; font-size: 13px; }
-  :focus-visible { outline-color: #74865c; }
-}
-@media screen and (max-width: 520px) {
-  .page-width { width: calc(100% - 32px); }
-  .page-header { gap: 14px; padding-block: 14px; min-height: 74px; }
-  .page-header .brand { width: 142px; }
-  .back-link { font-size: 12px; }
-  .document-heading { margin-top: 26px; }
-  #terms-content { padding: 4px 18px 14px; border-radius: 14px; }
-}

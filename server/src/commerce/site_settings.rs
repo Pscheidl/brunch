@@ -3,6 +3,10 @@ use crate::{ApiError, ApiResult, AppState, auth};
 use axum::{Json, Router, extract::State, http::HeaderMap, routing::get};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
+use uuid::Uuid;
+
+const DEFAULT_HERO_ALT: &str =
+    "Kváskový sendvič, jogurt s granolou a hummus se zeleninou na prostřeném stole";
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route(
@@ -14,6 +18,8 @@ pub(super) fn routes() -> Router<AppState> {
 #[derive(Deserialize, Serialize, FromRow)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SiteSettings {
+    pub(super) hero_image: String,
+    pub(super) hero_image_alt: String,
     pub(super) public_contact_email: String,
     pub(super) public_contact_phone: String,
     pub(super) seller_name: String,
@@ -26,6 +32,8 @@ pub(super) struct SiteSettings {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SiteSettingsInput {
+    hero_image: String,
+    hero_image_alt: String,
     version: i64,
     public_contact_email: Option<String>,
     public_contact_phone: Option<String>,
@@ -52,11 +60,29 @@ async fn admin_settings(
 async fn update_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(input): Json<SiteSettingsInput>,
+    Json(mut input): Json<SiteSettingsInput>,
 ) -> ApiResult<Json<SiteSettings>> {
     auth::require_admin(&state, &headers).await?;
     if input.version < 1 {
         return Err(ApiError::bad_request("Neplatná verze nastavení webu."));
+    }
+    if input.hero_image.is_empty() {
+        input.hero_image_alt = DEFAULT_HERO_ALT.to_owned();
+    } else {
+        let id = input
+            .hero_image
+            .strip_prefix("/api/images/")
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .filter(|id| input.hero_image == format!("/api/images/{id}"))
+            .ok_or_else(|| ApiError::bad_request("Vyberte fotografii nahranou v administraci."))?;
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM images WHERE id=$1)")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+        if !exists {
+            return Err(ApiError::bad_request("Nahraná fotografie neexistuje."));
+        }
+        input.hero_image_alt = clean(&input.hero_image_alt, "popis fotografie", 500, true)?;
     }
     let current = read(&state.pool).await?;
     let contact_email = match input.public_contact_email {
@@ -117,10 +143,12 @@ async fn update_settings(
         false,
     )?;
     let updated = sqlx::query_as(
-        "UPDATE site_settings SET version=version+1,updated_at=now(),
-         public_contact_email=$2,public_contact_phone=$3,seller_name=$4,seller_address=$5,seller_ico=$6,delivery_area_label=$7
-         WHERE id=1 AND version=$1 RETURNING *",
+        "UPDATE site_settings SET hero_image=$1,hero_image_alt=$2,version=version+1,updated_at=now(),
+         public_contact_email=$4,public_contact_phone=$5,seller_name=$6,seller_address=$7,seller_ico=$8,delivery_area_label=$9
+         WHERE id=1 AND version=$3 RETURNING *",
     )
+    .bind(input.hero_image)
+    .bind(input.hero_image_alt)
     .bind(input.version)
     .bind(contact_email)
     .bind(contact_phone)

@@ -18,25 +18,18 @@ struct TestApp {
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
-async fn site_settings_remove_intro_image_and_preserve_authorization_and_concurrent_updates() {
+async fn site_settings_validate_uploads_authorization_and_concurrent_updates() {
     let app = TestApp::new().await;
     let guest = app.client();
-    let customer = app.login("site-customer@example.test").await;
+    let customer = app.login("hero-customer@example.test").await;
     let admin = app.login("admin@example.test").await;
-    let legacy_image = "/api/images/11111111-1111-4111-8111-111111111111";
-    sqlx::query(
-        "UPDATE site_settings SET hero_image=$1,hero_image_alt='Původní fotografie' WHERE id=1",
-    )
-    .bind(legacy_image)
-    .execute(&app.pool)
-    .await
-    .unwrap();
     let initial = app.get(&admin, "/api/admin/site-settings").await;
     assert_eq!(initial["version"], 1);
-    for key in ["hero_image", "hero_image_alt"] {
-        assert!(initial.get(key).is_none(), "retired setting {key}");
-        assert!(app.get(&guest, "/api/settings").await.get(key).is_none());
-    }
+    assert_eq!(initial["hero_image"], "");
+    assert_eq!(
+        initial["hero_image_alt"],
+        "Kváskový sendvič, jogurt s granolou a hummus se zeleninou na prostřeném stole"
+    );
     for (client, status) in [
         (&guest, StatusCode::UNAUTHORIZED),
         (&customer, StatusCode::FORBIDDEN),
@@ -71,18 +64,82 @@ async fn site_settings_remove_intro_image_and_preserve_authorization_and_concurr
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
-    for key in ["hero_image", "hero_image_alt"] {
-        let mut retired = initial.clone();
-        retired[key] = json!("");
-        let response = admin
-            .put(format!("{}/api/admin/site-settings", app.url))
-            .json(&retired)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The accepted URL comes from the existing sanitizer, not arbitrary remote content.
+    let mut source = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut source, image::ImageFormat::Png)
+        .unwrap();
+    let upload = admin
+        .post(format!("{}/api/admin/images", app.url))
+        .header("content-type", "application/octet-stream")
+        .body(source.into_inner())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upload.status(), StatusCode::OK);
+    let uploaded: Value = upload.json().await.unwrap();
+    let image_url = uploaded["url"].as_str().unwrap();
+    let response = guest
+        .get(format!("{}{image_url}", app.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "image/jpeg");
+
+    let mut update =
+        json!({"hero_image":image_url,"hero_image_alt":"  Domácí houstičky  ","version":1});
+    let invalid_images = [
+        "https://example.test/photo.jpg".to_owned(),
+        "//example.test/photo.jpg".to_owned(),
+        "javascript:alert(1)".to_owned(),
+        "data:image/svg+xml,<svg/>".to_owned(),
+        "/images/brunch-spread.webp".to_owned(),
+        "/api/images/not-a-uuid".to_owned(),
+        format!("/api/images/{}", Uuid::new_v4()),
+        format!("{image_url}?other=1"),
+        format!("{image_url}#fragment"),
+        format!("{image_url}/../other"),
+        image_url.replace("/api/images/", "/api/images/%2e%2e/"),
+        image_url.to_uppercase(),
+        format!(
+            "/api/images/{}",
+            image_url["/api/images/".len()..].to_uppercase()
+        ),
+        format!(" {image_url}"),
+        format!("{image_url} "),
+        image_url.replace('-', ""),
+    ];
+    for invalid in invalid_images {
+        update["hero_image"] = json!(invalid);
+        app.call(
+            &admin,
+            Method::PUT,
+            "/api/admin/site-settings",
+            Some(&update),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
     }
-    let mut update = json!({"version":1,"seller_name":"  Testovací pekárna  "});
+    update["hero_image"] = json!(image_url);
+    for invalid in [
+        "".to_owned(),
+        " \n\t ".to_owned(),
+        "ž".repeat(501),
+        "Popis\u{0000}".to_owned(),
+    ] {
+        update["hero_image_alt"] = json!(invalid);
+        app.call(
+            &admin,
+            Method::PUT,
+            "/api/admin/site-settings",
+            Some(&update),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    update["hero_image_alt"] = json!(format!("  {}  ", "ž".repeat(500)));
     for invalid in [0, -1] {
         update["version"] = json!(invalid);
         app.call(
@@ -123,33 +180,71 @@ async fn site_settings_remove_intro_image_and_preserve_authorization_and_concurr
     );
     let saved = app.get(&admin, "/api/admin/site-settings").await;
     assert_eq!(saved["version"], 2);
-    assert_eq!(saved["seller_name"], "Testovací pekárna");
+    assert_eq!(saved["hero_image"], image_url);
+    assert_eq!(saved["hero_image_alt"], "ž".repeat(500));
     let public = app.get(&guest, "/api/settings").await;
-    assert_eq!(public["seller_name"], saved["seller_name"]);
+    assert_eq!(public["hero_image"], saved["hero_image"]);
+    assert_eq!(public["hero_image_alt"], saved["hero_image_alt"]);
     assert!(public.get("version").is_none());
     assert!(public.get("updated_at").is_none());
     assert!(public.get("order_email").is_none());
+
+    let products = app.get(&guest, "/api/products").await;
+    let order = app
+        .order(&guest, "hero-order@example.test", &products[0], 1)
+        .await;
+    app.post(&guest, "/api/orders", &order).await;
+    let snapshot_sql = "SELECT jsonb_build_object(
+        'products',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM products p),
+        'prices',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM product_prices p),
+        'images',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM images p),
+        'orders',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM orders p),
+        'items',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM order_items p),
+        'mail',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM outbox p),
+        'shop',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM shop_settings p),
+        'areas',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM delivery_areas p))";
+    let before: Value = sqlx::query_scalar(snapshot_sql)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
     migrate(&app.pool).await.unwrap();
     commerce::initialize(&app.pool, "unchanged@example.test", false)
         .await
         .unwrap();
-    assert_eq!(app.get(&admin, "/api/admin/site-settings").await, saved);
-    let retained: (String, String) =
-        sqlx::query_as("SELECT hero_image,hero_image_alt FROM site_settings WHERE id=1")
-            .fetch_one(&app.pool)
-            .await
-            .unwrap();
     assert_eq!(
-        retained,
-        (legacy_image.into(), "Původní fotografie".into()),
-        "retired settings stay untouched for rollback compatibility"
+        app.get(&admin, "/api/admin/site-settings").await,
+        saved,
+        "restart must preserve the selected image and description"
+    );
+    let reset = app
+        .call(
+            &admin,
+            Method::PUT,
+            "/api/admin/site-settings",
+            Some(&json!({"hero_image":"","hero_image_alt":"","version":2})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(reset["version"], 3);
+    assert_eq!(reset["hero_image"], "");
+    assert_eq!(reset["hero_image_alt"], initial["hero_image_alt"]);
+    let public = app.get(&guest, "/api/settings").await;
+    assert_eq!(public["hero_image"], "");
+    assert_eq!(public["hero_image_alt"], initial["hero_image_alt"]);
+    let after: Value = sqlx::query_scalar(snapshot_sql)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        after, before,
+        "site settings must not modify commerce data or stored photo bytes"
     );
     app.close().await;
 }
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
-async fn public_contacts_validate_publish_preserve_partial_updates_and_conflict() {
+async fn public_contacts_validate_publish_preserve_legacy_updates_and_conflict() {
     let app = TestApp::new().await;
     let guest = app.client();
     let admin = app.login("admin@example.test").await;
@@ -216,20 +311,20 @@ async fn public_contacts_validate_publish_preserve_partial_updates_and_conflict(
             "invalid contacts do not change settings"
         );
     }
-    let partial = json!({"version":saved["version"]});
+    let legacy = json!({"hero_image":"", "hero_image_alt":"", "version":saved["version"]});
     let preserved = app
         .call(
             &admin,
             Method::PUT,
             "/api/admin/site-settings",
-            Some(&partial),
+            Some(&legacy),
             StatusCode::OK,
         )
         .await;
     for field in fields {
         assert_eq!(
             preserved[field], saved[field],
-            "partial update preserves {field}"
+            "legacy client preserves {field}"
         );
     }
     app.call(
@@ -892,16 +987,7 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         .fetch_all(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        categories,
-        [
-            "",
-            "Barčinky",
-            "Ovoce a zelenina",
-            "Pečivo",
-            "Sendvičové boxy"
-        ]
-    );
+    assert_eq!(categories, ["", "Pečivo"]);
     let defaults: (bool, bool, bool) = sqlx::query_as("SELECT (SELECT bool_and(minimum_quantity=0) FROM products), (SELECT cardinality(delivery_slots)=3 FROM shop_settings), (SELECT delivery_slots IS NULL FROM delivery_areas)").fetch_one(&pool).await.unwrap();
     assert_eq!(defaults, (true, true, true));
     let banquet_defaults: (bool, i32) = sqlx::query_as("SELECT (SELECT bool_and(NOT banquet) FROM products),banquet_minimum_quantity FROM shop_settings WHERE id=1")
@@ -986,15 +1072,8 @@ async fn plant_filter_removal_preserves_catalog_and_prices() {
                 .unwrap(),
         );
     }
-    let mut removal = sqlx::migrate!();
-    removal.migrations = removal
-        .iter()
-        .filter(|migration| migration.version <= 28)
-        .cloned()
-        .collect::<Vec<_>>()
-        .into();
-    removal.run(&pool).await.unwrap();
-    removal.run(&pool).await.unwrap();
+    migrate(&pool).await.unwrap();
+    migrate(&pool).await.unwrap();
     for ((table, exclusions), expected) in comparisons.into_iter().zip(before) {
         let query =
             format!("SELECT jsonb_agg(to_jsonb(p){exclusions} ORDER BY p.id) FROM {table} p");
@@ -3640,78 +3719,5 @@ async fn terms_changed_while_checkout_waits_returns_conflict_without_creating_or
             .contains("podmínky se změnily")
     );
     assert_eq!(app.count("orders").await, 0);
-    app.close().await;
-}
-
-#[tokio::test]
-#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
-async fn browsing_category_migration_reassigns_only_known_legacy_products() {
-    let app = TestApp::new().await;
-    sqlx::query("INSERT INTO categories(name) VALUES ('Slané'),('Ovoce'),('Zelenina'),('Vlastní výběr') ON CONFLICT(name) DO NOTHING")
-        .execute(&app.pool).await.unwrap();
-    let cases = [
-        ("Barčinka se šunkou a sýrem", "Slané", "Barčinky"),
-        ("Barčinka - lososová", "", "Barčinky"),
-        ("Box 10 sendvičů - mix", "Slané", "Sendvičové boxy"),
-        ("Box 5 sendvičů - žitný chléb", "", "Sendvičové boxy"),
-        ("Žitný chléb - poctivý od základu", "", "Pečivo"),
-        ("Ovoce", "Ovoce", "Ovoce a zelenina"),
-        ("Zelenina & hummus", "Zelenina", "Ovoce a zelenina"),
-        ("Barčinka - lososová", "Vlastní výběr", "Vlastní výběr"),
-        ("Nová svačina", "Slané", "Slané"),
-        ("Jiné ovoce", "Ovoce", "Ovoce"),
-    ];
-    let mut ids = Vec::new();
-    for (name, category, expected) in cases {
-        let id: i64 = sqlx::query_scalar("INSERT INTO products(name,category,description,price_cents,stock,minimum_quantity,ingredients,allergens) VALUES($1,$2,'Původní popis',4300,35,10,'Původní složení','1,7') RETURNING id")
-            .bind(name).bind(category).fetch_one(&app.pool).await.unwrap();
-        ids.push((id, category != expected, expected));
-    }
-    let snapshot = "SELECT jsonb_agg(to_jsonb(p)-'category'-'version'-'updated_at' ORDER BY id) FROM products p";
-    let before: Value = sqlx::query_scalar(snapshot)
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0029_browsing_categories.sql"))
-        .execute(&app.pool)
-        .await
-        .unwrap();
-    for (id, changed, expected) in ids {
-        let (category, version): (String, i64) =
-            sqlx::query_as("SELECT category,version FROM products WHERE id=$1")
-                .bind(id)
-                .fetch_one(&app.pool)
-                .await
-                .unwrap();
-        assert_eq!(category, expected);
-        assert_eq!(
-            version,
-            if changed { 2 } else { 1 },
-            "category changes invalidate stale product edits"
-        );
-    }
-    let after: Value = sqlx::query_scalar(snapshot)
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        after, before,
-        "prices, stock, contents and ordering rules remain unchanged"
-    );
-    let first_run: Value =
-        sqlx::query_scalar("SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM products p")
-            .fetch_one(&app.pool)
-            .await
-            .unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0029_browsing_categories.sql"))
-        .execute(&app.pool)
-        .await
-        .unwrap();
-    let second_run: Value =
-        sqlx::query_scalar("SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM products p")
-            .fetch_one(&app.pool)
-            .await
-            .unwrap();
-    assert_eq!(second_run, first_run, "the migration is safe to repeat");
     app.close().await;
 }

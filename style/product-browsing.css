@@ -1,0 +1,216 @@
+/* Compact product browsing, using the existing site's colors and typography. */
+.product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 29px 20px; }
+.product-card { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; }
+.product-card .product-photo.photo-frame {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  aspect-ratio: 1.3;
+  height: auto;
+  max-height: none;
+  gap: 0;
+  padding: 9px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--surface);
+}
+.product-card .product-photo:hover { box-shadow: 0 0 0 1px var(--line); }
+.product-card .product-photo .catalog-photo { object-fit: scale-down; }
+.product-card .product-tag { top: 12px; left: 12px; max-width: calc(100% - 76px); font-size: 11px; }
+.product-card .favorite-button {
+  top: 8px;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+  border-color: var(--line);
+  color: var(--accent);
+  background: var(--surface);
+  font-size: 25px;
+}
+.product-card .favorite-button.selected { color: white; background: var(--accent); border-color: var(--accent); }
+.product-card .product-info { display: flex; flex: 1; flex-direction: column; min-width: 0; padding-top: 13px; }
+.product-card h3 { min-height: 43px; font-size: 15px; font-weight: 650; line-height: 1.45; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.product-card .product-meta { justify-content: space-between; gap: 7px; min-height: 25px; margin: 6px 0 0; font-size: 12px; }
+.product-card .product-meta > span + span::before { content: none; }
+.product-card .product-banquet { order: 1; flex-basis: 100%; color: var(--muted); font-size: 11px; }
+.product-card .product-minimum { padding: 3px 6px; border-radius: 5px; color: var(--warm-ink); background: var(--warm-soft); font-size: 11px; white-space: nowrap; }
+.product-card .product-bottom { flex-wrap: wrap; gap: 9px; margin-top: auto; padding-top: 12px; }
+.product-card .product-price { font-size: 19px; font-weight: 650; line-height: 1.35; letter-spacing: -.035em; }
+.product-card .product-price small,
+.product-dialog .product-price small { margin-top: 3px; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.5; }
+.product-card .product-price .product-unit,
+.product-dialog .product-price .product-unit { display: inline; margin: 0; white-space: nowrap; }
+.product-card .product-minimum-total { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.5; letter-spacing: 0; }
+.product-card .add-button {
+  min-height: 44px;
+  padding: 9px 11px;
+  gap: 6px;
+  color: var(--accent-hover);
+  background: var(--tint);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.product-card .add-button:hover { background: var(--soft); border-color: var(--accent); }
+.product-card .quantity-control,
+.product-dialog .quantity-control { min-height: 46px; border-color: var(--line); border-radius: 9px; background: var(--surface); }
+.product-card .quantity-control input,
+.product-dialog .quantity-control input { width: 38px; min-width: 0; min-height: 44px; padding: 6px 0; font-size: 16px; color: var(--ink); }
+.product-card .quantity-control button,
+.product-dialog .quantity-control button { width: 44px; height: 44px; min-width: 44px; }
+.product-card .product-detail-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  min-height: 44px;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.product-card .product-detail-link:hover { color: var(--accent); }
+.product-card .product-detail-link .icon { width: 14px; height: 14px; }
+
+/* A native dialog keeps longer descriptions out of the product grid. */
+.product-dialog {
+  width: min(1010px, calc(100% - 48px));
+  max-width: 1010px;
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.product-dialog .floating-close {
+  position: sticky;
+  z-index: 4;
+  top: 15px;
+  right: auto;
+  margin: 15px 15px -59px auto;
+  background: var(--surface);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 5%);
+}
+.product-dialog .product-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 30px; padding: 32px; }
+.product-dialog .detail-visual { position: sticky; top: 32px; min-width: 0; }
+.product-dialog .detail-photo.photo-frame { width: 100%; max-width: none; aspect-ratio: 1.04; height: auto; margin: 0; padding: 20px; border-radius: 18px; background: var(--surface); }
+.product-dialog .detail-provenance { display: flex; align-items: center; gap: 8px; margin-top: 16px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.product-dialog .detail-provenance .icon { width: 17px; height: 17px; color: var(--accent); }
+.product-dialog .detail-content { min-width: 0; padding: 10px 0 0; }
+.product-dialog .detail-content > .product-meta { padding-right: 35px; margin: 0; font-size: 12px; }
+.product-dialog h2 { margin: 11px 0 14px; font-size: clamp(27px, 2.5vw, 33px); line-height: 1.2; font-weight: 650; letter-spacing: -.04em; overflow-wrap: anywhere; }
+.product-dialog .detail-summary { font-size: 14px; line-height: 1.75; }
+.product-dialog .detail-purchase { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-top: 23px; }
+.product-dialog .detail-purchase .product-price { font-size: 28px; font-weight: 650; line-height: 1.35; letter-spacing: -.035em; }
+.product-dialog .detail-purchase .product-price small { font-size: 12px; }
+.product-dialog .detail-minimum { margin-top: 5px; font-size: 12px; }
+.product-dialog .detail-purchase > .product-bottom { width: 100%; margin-top: 0; }
+.product-dialog .detail-purchase .add-button { min-height: 48px; padding: 12px 20px; border-color: var(--accent); border-radius: 10px; color: white; background: var(--accent); font-size: 14px; font-weight: 650; }
+.product-dialog .detail-purchase .add-button:hover { background: var(--accent-hover); }
+.product-dialog .detail-purchase .quantity-control { min-height: 48px; }
+.product-dialog .detail-purchase .quantity-control button { width: 46px; height: 46px; }
+.product-dialog .detail-purchase .quantity-control input { width: 46px; }
+.product-dialog .detail-purchase .variant-selector { flex-basis: 100%; width: 100%; margin: 0; }
+.product-dialog .banquet-product-hint { margin-top: 16px; padding: 12px 14px; color: var(--accent-hover); background: var(--tint); font-size: 12px; line-height: 1.65; }
+.product-dialog .detail-allergens { margin-top: 23px; padding-top: 18px; border-top: 1px solid var(--line); }
+.product-dialog .detail-allergens h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+.product-dialog .detail-allergens p { font-size: 13px; line-height: 1.75; color: var(--ink); }
+.product-dialog .detail-ingredients,
+.product-dialog .detail-description { margin-top: 18px; padding: 14px 0 0; border-top: 1px solid var(--line); }
+.product-dialog .detail-ingredients summary,
+.product-dialog .detail-description summary { min-height: 44px; padding-block: 10px; color: var(--ink); font-size: 13px; font-weight: 650; cursor: pointer; }
+.product-dialog summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.product-dialog .detail-ingredients p,
+.product-dialog .detail-description p { margin-top: 10px; font-size: 13px; line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; }
+.product-dialog .product-permalink { min-height: 44px; margin: 14px 0 0; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 1100px) {
+  .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 20px; }
+  .product-dialog { width: min(940px, calc(100% - 40px)); }
+  .product-dialog .product-detail-layout { gap: 25px; padding: 28px; }
+  .product-dialog .detail-visual { top: 28px; }
+}
+
+@media (max-width: 800px) {
+  .product-grid { gap: 25px 16px; }
+  .product-card h3 { font-size: 14px; }
+  .product-card .product-bottom { flex-direction: column; align-items: stretch; }
+  .product-card .add-button { width: 100%; }
+  .product-card .quantity-control { display: flex; width: 100%; }
+  .product-card .quantity-control input { flex: 1; }
+  .product-dialog .product-detail-layout { grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); gap: 22px; padding: 24px; }
+  .product-dialog .detail-visual { top: 24px; }
+  .product-dialog .detail-photo.photo-frame { padding: 12px; }
+  .product-dialog h2 { font-size: 27px; }
+}
+
+@media (max-width: 600px) {
+  .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 12px; }
+  .product-card .product-photo.photo-frame { aspect-ratio: 1.1; height: auto; padding: 6px; border-radius: 14px; }
+  .product-card .favorite-button { top: 5px; right: 5px; width: 44px; height: 44px; font-size: 24px; }
+  .product-card .product-tag { top: 9px; left: 8px; max-width: calc(100% - 61px); padding: 4px 5px; font-size: 10px; }
+  .product-card .product-info { padding-top: 11px; }
+  .product-card h3 { min-height: 41px; font-size: 14px; line-height: 1.45; }
+  .product-card .product-meta { min-height: 30px; gap: 4px; margin-top: 6px; font-size: 11px; }
+  .product-card .product-minimum { font-size: 10px; padding: 3px 5px; }
+  .product-card .product-banquet { font-size: 10px; }
+  .product-card .product-bottom { align-items: stretch; gap: 10px; margin-top: auto; padding-top: 10px; }
+  .product-card .product-price { font-size: 18px; }
+  .product-card .product-price small,
+  .product-card .product-minimum-total { font-size: 11px; }
+  .product-card .add-button { min-height: 46px; font-size: 12px; }
+  .product-card .product-detail-link { margin-top: 2px; font-size: 11px; }
+  .product-dialog { inset: 0; width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  .product-dialog .floating-close { top: max(12px, env(safe-area-inset-top)); margin: 12px 12px -56px auto; }
+  .product-dialog .product-detail-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 18px 20px max(28px, env(safe-area-inset-bottom)); }
+  .product-dialog .detail-visual { position: static; }
+  .product-dialog .detail-photo.photo-frame { aspect-ratio: 1.5; max-height: 260px; padding: 14px; border-radius: 16px; }
+  .product-dialog .detail-provenance { margin-top: 10px; font-size: 11px; }
+  .product-dialog .detail-content { padding: 0; }
+  .product-dialog .detail-content > .product-meta { padding: 0; font-size: 12px; }
+  .product-dialog h2 { font-size: 29px; margin-block: 9px 12px; }
+  .product-dialog .detail-summary { font-size: 14px; }
+  .product-dialog .detail-purchase { margin-top: 20px; gap: 13px; }
+  .product-dialog .detail-purchase .product-price { font-size: 27px; }
+  .product-dialog .detail-purchase .add-button { min-height: 48px; padding-inline: 16px; font-size: 14px; }
+  .product-dialog .detail-allergens { margin-top: 20px; }
+  .product-dialog .detail-allergens p { font-size: 14px; }
+  .product-dialog .detail-ingredients summary,
+  .product-dialog .detail-description summary { display: list-item; font-size: 14px; }
+  .product-dialog .detail-ingredients p,
+  .product-dialog .detail-description p { font-size: 14px; }
+}
+
+@media (max-width: 359px) {
+  .product-card h3 { font-size: 13px; }
+  .product-card .product-meta { justify-content: flex-start; }
+  .product-card .product-price { font-size: 17px; }
+  .product-card .add-button { padding-inline: 9px; font-size: 11px; }
+  .product-card .add-button,
+  .product-card .quantity-control { width: 100%; min-width: 0; }
+  .product-dialog .product-detail-layout { padding-inline: 16px; }
+  .product-dialog h2 { font-size: 27px; }
+  .product-dialog .detail-purchase .add-button { padding-inline: 13px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .product-dialog[open] { animation: none; }
+  .product-card .product-photo,
+  .product-card .product-image,
+  .product-card .snack-image,
+  .product-card .add-button,
+  .product-dialog .add-button { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .product-card .product-photo.photo-frame,
+  .product-card .product-minimum,
+  .product-dialog .detail-photo.photo-frame { border: 1px solid CanvasText; }
+  .product-card .favorite-button.selected {
+    color: HighlightText;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}

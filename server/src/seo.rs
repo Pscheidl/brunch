@@ -43,6 +43,8 @@ struct Product {
 
 #[derive(FromRow)]
 struct Site {
+    hero_image: String,
+    hero_image_alt: String,
     delivery_area_label: String,
     public_contact_email: String,
     public_contact_phone: String,
@@ -147,7 +149,7 @@ async fn render(state: &AppState, id: Option<i64>) -> ApiResult<Option<String>> 
     if id.is_some() && selected.is_none() {
         return Ok(None);
     }
-    let site: Site = sqlx::query_as("SELECT s.delivery_area_label,s.public_contact_email,s.public_contact_phone,p.enabled,p.name,p.street,p.city,p.postal_code,p.instructions,p.parking_free,p.slots,b.banquet_minimum_quantity FROM site_settings s CROSS JOIN pickup_settings p CROSS JOIN shop_settings b WHERE s.id=1 AND p.id=1 AND b.id=1")
+    let site: Site = sqlx::query_as("SELECT s.hero_image,s.hero_image_alt,s.delivery_area_label,s.public_contact_email,s.public_contact_phone,p.enabled,p.name,p.street,p.city,p.postal_code,p.instructions,p.parking_free,p.slots,b.banquet_minimum_quantity FROM site_settings s CROSS JOIN pickup_settings p CROSS JOIN shop_settings b WHERE s.id=1 AND p.id=1 AND b.id=1")
         .fetch_one(&state.pool).await?;
     let template =
         tokio::fs::read_to_string(std::path::Path::new(&state.config.dist_dir).join("index.html"))
@@ -188,15 +190,11 @@ async fn render(state: &AppState, id: Option<i64>) -> ApiResult<Option<String>> 
         escape(&description),
         escape(&canonical)
     );
-    let photo = match selected {
-        Some(product) => local_image(&product.image),
-        None => products
-            .iter()
-            .find_map(|product| local_image(&product.image)),
-    };
-    if let Some(photo) = photo
-        && let Ok(url) = url::Url::parse(&format!("{origin}/")).and_then(|base| base.join(photo))
-    {
+    let photo = selected
+        .and_then(|p| local_image(&p.image))
+        .or_else(|| local_image(&site.hero_image))
+        .unwrap_or("/images/brunch-spread.webp");
+    if let Ok(url) = url::Url::parse(&format!("{origin}/")).and_then(|base| base.join(photo)) {
         let _ = write!(
             head,
             "<meta property=\"og:image\" content=\"{}\">",
@@ -237,14 +235,16 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
         let _ = write!(html, "<h1>{}</h1>", escape(&product.name));
         product_content(&mut html, product, true, site.banquet_minimum_quantity);
         html.push_str("</section>");
-    }
-    html.push_str("<section class=\"catalog page-width\" id=\"nabidka\">");
-    if selected.is_none() {
-        html.push_str("<div class=\"catalog-intro\"><div class=\"catalog-intro-copy\"><p class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</p><h1>Na co máte chuť?</h1><p>Poctivě upečeno. Připraveno pro vaši pauzu.</p></div></div>");
     } else {
-        html.push_str("<div class=\"section-heading\"><h2>Další z naší nabídky</h2></div>");
+        let photo = local_image(&site.hero_image).unwrap_or("/images/brunch-spread.webp");
+        let _ = write!(
+            html,
+            "<section class=\"hero page-width\"><div class=\"hero-copy\"><div class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</div><h1>Dobrá pauza.<br><span>Lepší den.</span></h1><p>Jedinečné houstičky z pekárny Mysterium Gaudi, pečené podle originální domácí receptury. Poctivý základ našich svačin, doplněný čerstvými surovinami.</p><a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat svačiny</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"></div></section>",
+            escape(photo),
+            escape(&site.hero_image_alt)
+        );
     }
-    html.push_str("<div class=\"product-grid\">");
+    html.push_str("<section class=\"catalog page-width\" id=\"nabidka\"><div class=\"section-heading\"><h2>Na co máte chuť?</h2></div><div class=\"product-grid\">");
     for product in products {
         html.push_str("<article class=\"product-card\">");
         product_content(&mut html, product, false, site.banquet_minimum_quantity);

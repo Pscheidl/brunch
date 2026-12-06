@@ -57,6 +57,10 @@ pub struct Settings {
     #[serde(default)]
     pub online_payment_enabled: bool,
     #[serde(default)]
+    pub hero_image: String,
+    #[serde(default)]
+    pub hero_image_alt: String,
+    #[serde(default)]
     pub public_contact_email: String,
     #[serde(default)]
     pub public_contact_phone: String,
@@ -83,6 +87,8 @@ impl Default for Settings {
             free_delivery_from_cents: None,
             delivery_postal_codes: Vec::new(),
             online_payment_enabled: false,
+            hero_image: String::new(),
+            hero_image_alt: String::new(),
             public_contact_email: String::new(),
             public_contact_phone: String::new(),
             seller_name: String::new(),
@@ -117,6 +123,10 @@ pub struct PickupLocation {
     pub instructions: String,
     pub parking_free: bool,
 }
+
+pub const DEFAULT_HERO_IMAGE: &str = "images/brunch-spread.webp";
+pub const DEFAULT_HERO_ALT: &str =
+    "Kváskový sendvič, jogurt s granolou a hummus se zeleninou na prostřeném stole";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Terms {

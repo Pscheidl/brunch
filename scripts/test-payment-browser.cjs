@@ -111,7 +111,7 @@ async function main() {
     await run(browser, base, 'Calendar and postcode hours stay in sync between shop and checkout', async ({ page }) => {
       await page.goto(base)
       await page.locator('.product-card').first().getByRole('button', { name: /Přidat .* do košíku/ }).click()
-      await page.locator('.catalog-delivery').click()
+      await page.locator('.delivery-selector').first().click()
       const calendar = page.getByRole('dialog').getByRole('group', { name: 'Kalendář doručení' })
       assert(await calendar.getByRole('button', { name: 'Předchozí měsíc' }).isDisabled())
       assert(await calendar.getByRole('button', { name: 'Středa 28. 10. 2026' }).isDisabled())

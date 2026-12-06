@@ -249,13 +249,13 @@ async function main() {
       assert(await page.getByRole('alert').isHidden())
     })
 
-    await run(browser, base, 'Homepage exposes the shared cart after products and terms in the footer without removed promotional panels', {}, async ({ page }) => {
+    await run(browser, base, 'Homepage exposes the shared cart above products and terms in the footer without removed promotional panels', {}, async ({ page }) => {
       await page.goto(base)
       await page.locator('.product-card').waitFor()
       assert.equal(await page.locator('.top-note').count(), 0)
       assert.equal(await page.locator('.desktop-nav').getByRole('link', { name: 'Pro vaši kancelář', exact: true }).count(), 0)
       assert.equal(await page.locator('#do-kancelare, .office-banner, .team-packs').count(), 0)
-      assert.equal(await page.locator('.team-banner').getByRole('link', { name: 'Objednáváme s kolegy', exact: true }).getAttribute('href'), '/team/')
+      assert.equal(await page.locator('.catalog-team').getByRole('link', { name: 'Společný košík', exact: true }).getAttribute('href'), '/team/')
       assert.equal(await page.locator('footer').getByRole('link', { name: 'Obchodní podmínky', exact: true }).getAttribute('href'), '/obchodni-podminky/')
     })
     assert.deepEqual(errors, [])

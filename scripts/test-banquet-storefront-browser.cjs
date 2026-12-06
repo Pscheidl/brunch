@@ -110,8 +110,7 @@ async function main() {
   const confirmed = page => page.getByRole('heading', { name: 'Dobrá pauza je na dohled.', exact: true }).waitFor()
   try {
     const basic = await fixture({ omitMinimum: true })
-    assert.equal(await basic.page.locator('.product-card .product-minimum').count(), 4, 'Cards keep individual minimums visible')
-    assert.match(await basic.page.locator('.catalog-banquet-note').innerText(), /celkem od 30 ks/, 'Shared banquet minimum is explained before adding')
+    assert.equal(await basic.page.locator('.product-card .product-meta').getByText('Banketní pečivo', { exact: true }).count(), 3)
     await add(basic.page, 1)
     await add(basic.page, 4)
     await basic.page.locator('.header-cart').click()
