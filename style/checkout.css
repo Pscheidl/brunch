@@ -23,7 +23,7 @@
 .checkout-stepper button:disabled { opacity: 1; cursor: default; }
 .checkout-stepper .step-dot { position: relative; z-index: 1; display: grid; place-items: center; width: 33px; height: 33px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); font-size: 11px; }
 .checkout-stepper .step-dot .icon { width: 16px; height: 16px; }
-.checkout-stepper .current button { color: var(--accent-hover); font-weight: 600; }
+.checkout-stepper .current button { color: var(--accent); font-weight: 600; }
 .checkout-stepper .current .step-dot { color: var(--accent); background: var(--tint); border-color: var(--accent); }
 .checkout-stepper .complete .step-dot { color: white; background: var(--accent); border-color: var(--accent); }
 .checkout-stepper .complete button:hover { color: var(--accent); }
@@ -48,7 +48,7 @@
 .street-lookup .form-field { margin-bottom: 8px; }
 .street-lookup [role="listbox"] { margin: 0 0 12px; padding: 3px; list-style: none; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .street-lookup [role="option"] { padding: 10px 12px; border-radius: 7px; color: var(--ink); font-size: 13px; line-height: 1.5; cursor: pointer; }
-.street-lookup [role="option"]:hover, .street-lookup [aria-selected="true"] { color: var(--accent-hover); background: var(--tint); }
+.street-lookup [role="option"]:hover, .street-lookup [aria-selected="true"] { color: var(--accent); background: var(--tint); }
 .checkout-next-total { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin: 0 0 16px; font-size: 12px; color: var(--muted); }
 .checkout-next-total strong { flex-shrink: 0; color: var(--ink); font-size: 18px; font-weight: 550; }
 .checkout-dialog .checkout-back { display: flex; align-items: center; justify-content: center; gap: 7px; width: fit-content; min-height: 44px; margin: 7px auto 0; font-size: 11px; }

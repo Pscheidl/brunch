@@ -1,3 +1,14 @@
+:root {
+  /* Dominant green sampled from the lettering in wordmark.svg. */
+  --brand-green: #034b26;
+  --brand-hover: color-mix(in srgb, var(--brand-green) 85%, black);
+  --brand-soft: color-mix(in srgb, var(--brand-green) 3%, white);
+  --brand-tint: color-mix(in srgb, var(--brand-green) 7%, white);
+  --brand-line: color-mix(in srgb, var(--brand-green) 15%, white);
+  --brand-border: color-mix(in srgb, var(--brand-green) 32%, white);
+  accent-color: var(--brand-green);
+}
+
 .brand {
   display: inline-flex;
   align-items: center;

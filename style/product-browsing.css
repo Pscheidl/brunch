@@ -44,7 +44,7 @@
   min-height: 44px;
   padding: 9px 11px;
   gap: 6px;
-  color: var(--accent-hover);
+  color: var(--accent);
   background: var(--tint);
   border: 1px solid transparent;
   border-radius: 9px;
@@ -114,7 +114,7 @@
 .product-dialog .detail-purchase .quantity-control button { width: 46px; height: 46px; }
 .product-dialog .detail-purchase .quantity-control input { width: 46px; }
 .product-dialog .detail-purchase .variant-selector { flex-basis: 100%; width: 100%; margin: 0; }
-.product-dialog .banquet-product-hint { margin-top: 16px; padding: 12px 14px; color: var(--accent-hover); background: var(--tint); font-size: 12px; line-height: 1.65; }
+.product-dialog .banquet-product-hint { margin-top: 16px; padding: 12px 14px; color: var(--accent); background: var(--tint); font-size: 12px; line-height: 1.65; }
 .product-dialog .detail-allergens { margin-top: 23px; padding-top: 18px; border-top: 1px solid var(--line); }
 .product-dialog .detail-allergens h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
 .product-dialog .detail-allergens p { font-size: 13px; line-height: 1.75; color: var(--ink); }

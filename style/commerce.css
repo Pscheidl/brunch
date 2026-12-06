@@ -2,7 +2,7 @@
 .catalog-search { display:flex; align-items:center; gap:10px; width:min(100%,360px); margin-bottom:22px; padding:0 12px; border:1px solid var(--line); border-radius:8px; color:var(--muted); }
 .catalog-search input { width:100%; min-height:43px; border:0; background:transparent; color:var(--ink); font-size:13px; }
 .catalog-search .icon { width:17px; }
-.api-message { padding:14px 16px; margin:14px 0; background:var(--tint); border:1px solid #ccd8bc; border-radius:9px; color:var(--accent-hover); font-size:12px; line-height:1.75; overflow-wrap:anywhere; }
+.api-message { padding:14px 16px; margin:14px 0; background:var(--tint); border:1px solid var(--brand-border); border-radius:9px; color:var(--accent); font-size:12px; line-height:1.75; overflow-wrap:anywhere; }
 .api-message.error { color:#8b362d; background:#fff0ed; border-color:#edc4bc; }
 .api-message .button { margin-top:12px; }
 .shop-status { padding:24px 0; color:var(--muted); font-size:13px; }
@@ -56,7 +56,7 @@
 .checkout-dialog .field-hint, .account-dialog .field-hint { margin-block:12px 20px; font-size:11px; line-height:1.8; color:var(--muted); }
 .confirmation-details .order-heading { display:flex; justify-content:space-between; gap:12px; align-items:start; margin-bottom:18px; }
 .order-heading h4 { margin-bottom:0; }
-.order-status { display:inline-flex; flex-shrink:0; padding:4px 8px; border-radius:6px; background:var(--tint); color:var(--accent-hover); font-size:10px; line-height:1.5; }
+.order-status { display:inline-flex; flex-shrink:0; padding:4px 8px; border-radius:6px; background:var(--tint); color:var(--accent); font-size:10px; line-height:1.5; }
 .account-dialog { width:min(660px,calc(100% - 32px)); max-height:calc(100dvh - 40px); overflow-y:auto; }
 .account-dialog .dialog-heading h2 { font-size:27px; }
 .account-intro { display:flex; gap:16px; align-items:start; margin:22px 0 24px; font-size:13px; line-height:1.8; color:var(--muted); }
