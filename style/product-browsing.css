@@ -14,18 +14,7 @@
 }
 .product-card .product-photo:hover { box-shadow: 0 0 0 1px var(--line); }
 .product-card .product-photo .catalog-photo { object-fit: scale-down; }
-.product-card .product-tag { top: 12px; left: 12px; max-width: calc(100% - 76px); font-size: 11px; }
-.product-card .favorite-button {
-  top: 8px;
-  right: 8px;
-  width: 44px;
-  height: 44px;
-  border-color: var(--line);
-  color: var(--accent);
-  background: var(--surface);
-  font-size: 25px;
-}
-.product-card .favorite-button.selected { color: white; background: var(--accent); border-color: var(--accent); }
+.product-card .product-tag { top: 12px; left: 12px; max-width: calc(100% - 24px); font-size: 11px; }
 .product-card .product-info { display: flex; flex: 1; flex-direction: column; min-width: 0; padding-top: 13px; }
 .product-card h3 { min-height: 43px; font-size: 15px; font-weight: 650; line-height: 1.45; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .product-card .product-excerpt { margin: 8px 0 6px; color: var(--muted); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
@@ -167,8 +156,7 @@
 @media (max-width: 600px) {
   .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 12px; }
   .product-card .product-photo.photo-frame { aspect-ratio: 1.1; height: auto; padding: 6px; border-radius: 14px; }
-  .product-card .favorite-button { top: 5px; right: 5px; width: 44px; height: 44px; font-size: 24px; }
-  .product-card .product-tag { top: 9px; left: 8px; max-width: calc(100% - 61px); padding: 4px 5px; font-size: 10px; }
+  .product-card .product-tag { top: 9px; left: 8px; max-width: calc(100% - 16px); padding: 4px 5px; font-size: 10px; }
   .product-card .product-info { padding-top: 11px; }
   .product-card h3 { min-height: 41px; font-size: 14px; line-height: 1.45; }
   .product-card .product-excerpt { font-size: 12px; }
@@ -227,9 +215,4 @@
   .product-card .product-photo.photo-frame,
   .product-card .product-minimum,
   .product-dialog .detail-photo.photo-frame { border: 1px solid CanvasText; }
-  .product-card .favorite-button.selected {
-    color: HighlightText;
-    background: Highlight;
-    forced-color-adjust: none;
-  }
 }

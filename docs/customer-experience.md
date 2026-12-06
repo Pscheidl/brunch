@@ -4,7 +4,7 @@ Rozšíření z 21. listopadu 2026 doplňuje běžný nákup, zákaznický úče
 
 ## Nabídka a dokončení nákupu
 
-- Hledání v nabídce toleruje diakritiku a okolní mezery. Oblíbené produkty a košík se uchovávají v daném prohlížeči.
+- Hledání v nabídce toleruje diakritiku a okolní mezery. Košík se uchovává v daném prohlížeči.
 - Kartu produktu lze otevřít přímým odkazem `/?product=ID`. Detail ukazuje složení, čitelný význam čísel alergenů, případný minimální odběr a výběr varianty.
 - Množství lze zadat přímo. Minimum, dostupné kusy a limit 99 kusů kontroluje rozhraní i server. U minimálního odběru je vidět také cena tohoto množství.
 - Dostupnost rozvozu lze ověřit podle PSČ už před výběrem. Zobrazují se dostupné termíny, cena dopravy a částka zbývající do dopravy zdarma.

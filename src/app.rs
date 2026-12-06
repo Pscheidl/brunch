@@ -13,7 +13,7 @@ use crate::{
 };
 use leptos::{html, prelude::*, task::spawn_local};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -101,7 +101,6 @@ struct Shop {
     product_dialog: NodeRef<html::Dialog>,
     account_dialog: NodeRef<html::Dialog>,
     selected_product: RwSignal<i64>,
-    favorites: RwSignal<BTreeSet<i64>>,
     variants: RwSignal<BTreeMap<i64, String>>,
     team_order_id: RwSignal<Option<String>>,
     team_revision: RwSignal<Option<i64>>,
@@ -996,7 +995,6 @@ fn Home() -> impl IntoView {
         product_dialog: NodeRef::new(),
         account_dialog: NodeRef::new(),
         selected_product: RwSignal::new(0),
-        favorites: RwSignal::new(BTreeSet::new()),
         variants: RwSignal::new(BTreeMap::new()),
         team_order_id: RwSignal::new(None),
         team_revision: RwSignal::new(None),
@@ -1067,7 +1065,6 @@ fn Home() -> impl IntoView {
             }
         }
     });
-    let only_favorites = RwSignal::new(false);
     let category = RwSignal::new(String::new());
     let search = RwSignal::new(String::new());
     let restored = RwSignal::new(false);
@@ -1077,11 +1074,6 @@ fn Home() -> impl IntoView {
         }
         if let Some(value) = storage_get("brunch-cart-v2", false) {
             shop.cart.set(catalog::parse_cart(&value));
-        }
-        if let Some(v) = storage_get("brunch-favorites", false)
-            .and_then(|v| serde_json::from_str::<BTreeSet<i64>>(&v).ok())
-        {
-            shop.favorites.set(v);
         }
         if let Some(v) = storage_get("brunch-variants", false)
             .and_then(|v| serde_json::from_str::<BTreeMap<i64, String>>(&v).ok())
@@ -1175,11 +1167,6 @@ fn Home() -> impl IntoView {
     Effect::new(move |_| {
         if restored.get() {
             storage_set(
-                "brunch-favorites",
-                Some(&serde_json::to_string(&shop.favorites.get()).unwrap_or_default()),
-                false,
-            );
-            storage_set(
                 "brunch-variants",
                 Some(&serde_json::to_string(&shop.variants.get()).unwrap_or_default()),
                 false,
@@ -1246,7 +1233,6 @@ fn Home() -> impl IntoView {
             .into_iter()
             .filter(|p| {
                 (category.get().is_empty() || category.get() == p.category)
-                    && (!only_favorites.get() || shop.favorites.get().contains(&p.id))
                     && catalog::search_key(&format!(
                         "{} {} {}",
                         p.name, p.description, p.ingredients
@@ -1269,13 +1255,13 @@ fn Home() -> impl IntoView {
             <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><h2 id="catalog-title">"Na co máte chuť?"</h2></div>
                 <div class="catalog-team"><span>"Objednáváte s kolegy?"</span><a href="/team/">"Společný košík"<Icon/></a></div>
                 <div class="filter-bar"><div class="categories" role="group" aria-label="Kategorie svačin">{move || {let mut names = vec![String::new()]; for p in shop.products.get() {if !p.category.is_empty() && !names.contains(&p.category) {names.push(p.category);}} names.into_iter().map(move |name| {let active=name.clone(); let pressed=name.clone(); let choose=name.clone(); let label=if name.is_empty() {"Vše".to_owned()} else if name=="Vše" {"Kategorie Vše".to_owned()} else {name}; view! {<button class:active=move ||category.get()==active aria-pressed=move ||category.get()==pressed on:click=move |_|category.set(choose.clone())>{label}</button>}}).collect_view()}}</div></div>
-                <label class="favorite-filter"><input type="checkbox" prop:checked=move ||only_favorites.get() on:change=move |ev|only_favorites.set(event_target_checked(&ev))/>{"Moje oblíbené"}</label><label class="catalog-search"><Icon name="bag"/><input type="search" aria-label="Hledat v nabídce" placeholder="Najít oblíbenou svačinu…" prop:value=move ||search.get() on:input=move |ev|search.set(event_target_value(&ev))/></label>
+                <label class="catalog-search"><Icon name="bag"/><input type="search" aria-label="Hledat v nabídce" placeholder="Najít svačinu…" prop:value=move ||search.get() on:input=move |ev|search.set(event_target_value(&ev))/></label>
                 <Show when=move ||shop.loading.get()><p class="shop-status" role="status">"Načítáme čerstvou nabídku…"</p></Show>
                 <Show when=move ||!shop.error.get().is_empty()><div class="api-message error" role="alert"><p>{move ||shop.error.get()}</p><button class="button secondary" on:click=move |_|shop.refresh()>"Zkusit znovu"</button></div></Show>
                 <Show when=move ||!shop.notice.get().is_empty()><div class="api-message" role="status">{move ||shop.notice.get()}</div></Show>
                 <div class="result-meta" role="status">{move ||if shop.ready.get() {format!("{} položek v nabídce",filtered().len())} else {String::new()}}</div>
                 <div class="product-grid"><For each=filtered key=|p| (p.id,p.version,p.price_cents,p.stock) children=move |product| view! {<ProductCard product shop/>}/></div>
-                <Show when=move ||shop.ready.get() && filtered().is_empty()><div class="empty-results"><Icon name="leaf"/><h3>"Tady je zatím prázdno."</h3><p>"Zkuste jinou kategorii nebo hledání. Nabídku průběžně doplňujeme."</p><button class="button secondary" on:click=move |_|{category.set(String::new());only_favorites.set(false);search.set(String::new());}>"Zobrazit celou nabídku"</button></div></Show>
+                <Show when=move ||shop.ready.get() && filtered().is_empty()><div class="empty-results"><Icon name="leaf"/><h3>"Tady je zatím prázdno."</h3><p>"Zkuste jinou kategorii nebo hledání. Nabídku průběžně doplňujeme."</p><button class="button secondary" on:click=move |_|{category.set(String::new());search.set(String::new());}>"Zobrazit celou nabídku"</button></div></Show>
                 <p class="catalog-disclaimer">"Konečné ceny včetně případné DPH."</p>
             </section>
             <section class="how-section page-width" id="jak-to-funguje" aria-labelledby="how-title"><div class="section-heading"><div><p class="eyebrow">"PAUZA BEZ STAROSTÍ"</p><h2 id="how-title">"Vy máte svůj den. My svačinu."</h2></div></div><div class="steps-grid"><article><span class="step-number">"01"</span><h3>"Vyberte si podle chuti"</h3><p>"Slané, sladké nebo něco do misky. Složení i alergeny najdete u každé svačiny."</p></article><article><span class="step-number">"02"</span><h3>"Vyberte převzetí a termín"</h3><p>{move ||if shop.settings.get().pickup.enabled {"Zvolte doručení na adresu nebo osobní odběr. V kalendáři vyberete den a čas, který vám vyhovuje."} else {"Vyplníte adresu a kontakt pro kurýra. V kalendáři vyberete den a čas, který vám vyhovuje."}}</p></article><article><span class="step-number">"03"</span><h3>{move ||if shop.settings.get().online_payment_enabled {"Zaplaťte, jak vám to vyhovuje"} else {"Zaplaťte při převzetí"}}</h3><p>{move ||if shop.settings.get().online_payment_enabled {"Online kartou přes Teya, nebo kartou či hotově při převzetí. Objednávku s online platbou přijmeme po zaplacení."} else {"Kartou nebo hotově. Přijetí objednávky vám pošleme e-mailem, termín následně potvrdíme."}}</p></article></div></section>
@@ -1383,7 +1369,6 @@ fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
             <a class="product-photo photo-frame" href=format!("/?product={id}") aria-label=format!("Podrobnosti: {}",product.name) on:click=move |event: leptos::ev::MouseEvent|{
                 if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}
             }>{image}{(!product.tag.trim().is_empty()).then(||view!{<span class="product-tag">{product.tag}</span>})}</a>
-            <FavoriteButton id shop/>
             <div class="product-info">
                 <h3><a id=format!("product-link-{id}") href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}}>{product.name}</a></h3>
                 {(!excerpt.is_empty()).then(||view!{<p class="product-excerpt">{excerpt}</p>})}
@@ -2266,10 +2251,6 @@ fn import_team_cart(shop: Shop) {
     storage_set("brunch-team-import", None, true);
     shop.notice.set("Týmové svačiny jsme přidali do košíku. Zkontrolujte položky, aktuální cenu a doručení. Objednávka zatím nebyla odeslána.".into());
     shop.open_cart();
-}
-#[component]
-fn FavoriteButton(id: i64, shop: Shop) -> impl IntoView {
-    view! {<button type="button" class="favorite-button" class:selected=move ||shop.favorites.get().contains(&id) aria-pressed=move ||shop.favorites.get().contains(&id).to_string() aria-label=move ||format!("{} oblíbené: {}",if shop.favorites.get().contains(&id){"Odebrat z"}else{"Přidat do"},shop.products.get().iter().find(|p|p.id==id).map(|p|p.name.clone()).unwrap_or_default()) on:click=move |_|shop.favorites.update(|f|{if !f.remove(&id){f.insert(id);}})>{move ||if shop.favorites.get().contains(&id){"♥"}else{"♡"}}</button>}
 }
 #[component]
 fn VariantSelector(id: i64, shop: Shop) -> impl IntoView {
