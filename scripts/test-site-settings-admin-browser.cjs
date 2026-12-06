@@ -1,4 +1,4 @@
-// Local, mocked browser checks for homepage photograph settings. No production requests.
+// Local, mocked browser checks for contact settings and removal of intro-image controls.
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
@@ -26,14 +26,8 @@ async function main() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, locale: 'cs-CZ' })
   const errors = []
   const saves = []
-  const uploads = []
-  const defaultImage = '/images/brunch-spread.webp'
-  const defaultAlt = 'Kváskový sendvič, jogurt s granolou a hummus se zeleninou na prostřeném stole'
-  const customImage = '/api/images/12345678-1234-4234-9234-123456789012'
   const contacts = { public_contact_email: '', public_contact_phone: '', seller_name: '', seller_address: '', seller_ico: '', delivery_area_label: '' }
-  let settings = { ...contacts, hero_image: '', hero_image_alt: defaultAlt, version: 1 }
-  let uploadStarted
-  const uploadedPhoto = await fs.readFile(path.join(root, 'images/brunch-spread.webp'))
+  let settings = { ...contacts, version: 1 }
   page.on('pageerror', error => errors.push(error.message))
   await page.route('**/api/**', async route => {
     const request = route.request()
@@ -49,25 +43,9 @@ async function main() {
       settings = { ...payload, version: settings.version + 1 }
       return reply(settings)
     }
-    if (url.pathname === '/api/admin/images' && request.method() === 'POST') {
-      uploads.push({ type: request.headers()['content-type'], size: request.postDataBuffer().length })
-      return new Promise(resolve => uploadStarted(async options => {
-        await route.fulfill(options)
-        resolve()
-      }))
-    }
-    if (url.pathname === customImage) return route.fulfill({ contentType: 'image/webp', body: uploadedPhoto })
     errors.push(`Unexpected API request ${request.method()} ${url.pathname}`)
     return route.abort()
   })
-  const input = () => page.getByLabel('Nahrát hlavní fotografii', { exact: true })
-  const preview = () => page.locator('.hero-settings-preview img')
-  const description = () => page.getByLabel('Popis hlavní fotografie', { exact: true })
-  const beginUpload = async () => {
-    const started = new Promise(resolve => { uploadStarted = resolve })
-    await input().setInputFiles(path.join(root, 'images/brunch-spread.webp'))
-    return started
-  }
   const save = async () => {
     const response = page.waitForResponse(item => item.url().endsWith('/api/admin/site-settings') && item.request().method() === 'PUT')
     await page.getByRole('button', { name: 'Uložit a zveřejnit', exact: true }).click()
@@ -76,79 +54,35 @@ async function main() {
   try {
     await page.goto(`${base}/admin/#site-settings`)
     await page.getByRole('heading', { name: 'Obecné nastavení webu', exact: true }).waitFor()
-    assert.equal(await preview().getAttribute('src'), defaultImage)
-    assert.equal(await description().getAttribute('maxlength'), '500')
-    assert.equal(await description().evaluate(node => node.readOnly), true)
-    assert.equal(saves.length, 0)
-
-    await input().evaluate(node => {
-      const files = new DataTransfer()
-      files.items.add(new File([new Uint8Array(80 * 1024 * 1024 + 1)], 'too-large.jpg', { type: 'image/jpeg' }))
-      node.files = files.files
-      node.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    await page.getByText('Fotografie je příliš velká. Vyberte soubor do 80 MiB.', { exact: true }).waitFor()
-    assert.equal(uploads.length, 0, 'Oversized photos never leave the browser')
-    assert.equal(await preview().getAttribute('src'), defaultImage)
-
-    const failUpload = await beginUpload()
-    await page.getByText('Nahrávám a upravuji fotografii…', { exact: true }).waitFor()
-    assert.equal(await page.getByText('Fotografie je příliš velká. Vyberte soubor do 80 MiB.', { exact: true }).count(), 0)
-    assert.equal(await page.getByRole('button', { name: 'Uložit a zveřejnit', exact: true }).isDisabled(), true)
-    assert.equal(await page.getByRole('button', { name: 'Použít výchozí fotografii', exact: true }).isDisabled(), true)
-    assert.equal(await input().isDisabled(), true)
-    await failUpload({ status: 503, json: { error: 'Testovací výpadek nahrávání.' } })
-    await page.getByText('Testovací výpadek nahrávání.', { exact: true }).waitFor()
-    assert.equal(await preview().getAttribute('src'), defaultImage)
-    assert.equal(await input().isEnabled(), true)
-
-    const finishUpload = await beginUpload()
-    await finishUpload({ json: { url: customImage } })
-    await page.getByText('Fotografie je nahraná.', { exact: false }).waitFor()
-    assert.equal(await preview().getAttribute('src'), customImage)
-    assert.equal(await preview().evaluate(node => getComputedStyle(node).objectFit), 'cover')
-    assert.equal(await description().evaluate(node => node.readOnly), false)
-    assert.equal(await description().inputValue(), 'Svačiny z pekárny Mysterium Gaudi')
-    assert.equal(saves.length, 0, 'Upload is only a draft until saved')
-    assert.ok(uploads.every(upload => upload.type === 'application/octet-stream' && upload.size === uploadedPhoto.length))
-    await description().fill('  Čerstvé pečivo a ovoce na stole  ')
-    assert.equal(await preview().getAttribute('alt'), 'Čerstvé pečivo a ovoce na stole')
+    assert.equal(await page.locator('input[type="file"], [name="hero_image_alt"], .hero-settings-preview').count(), 0, 'Intro image controls have been removed')
+    assert.equal(await page.getByRole('button', { name: 'Použít výchozí fotografii', exact: true }).count(), 0)
+    await page.getByLabel('Název provozovatele', { exact: true }).fill('  Testovací pekárna  ')
+    await page.getByLabel('Veřejný kontaktní e-mail', { exact: true }).fill('info@example.test')
+    await page.getByLabel('Oblast rozvozu pro zákazníky', { exact: true }).fill('Praha 1 až 5')
     assert.equal((await save()).status(), 200)
     await page.getByText('Nastavení webu bylo zveřejněno.', { exact: true }).waitFor()
-    assert.deepEqual(saves[0], { ...contacts, hero_image: customImage, hero_image_alt: 'Čerstvé pečivo a ovoce na stole', version: 1 })
-
-    await page.getByRole('button', { name: 'Použít výchozí fotografii', exact: true }).click()
-    assert.equal(await preview().getAttribute('src'), defaultImage)
-    assert.equal(await description().inputValue(), defaultAlt)
-    assert.equal(saves.length, 1, 'Reset is only a draft until saved')
-    assert.equal((await save()).status(), 200)
-    await page.getByText('Nastavení webu bylo zveřejněno.', { exact: true }).waitFor()
-    assert.deepEqual(saves[1], { ...contacts, hero_image: '', hero_image_alt: defaultAlt, version: 2 })
-
-    const conflictUpload = await beginUpload()
-    await conflictUpload({ json: { url: customImage } })
-    await page.getByText('Fotografie je nahraná.', { exact: false }).waitFor()
-    await description().fill('Rozpracovaný popis fotografie')
-    const replacementUpload = await beginUpload()
-    await replacementUpload({ json: { url: customImage } })
-    await page.getByText('Fotografie je nahraná.', { exact: false }).waitFor()
-    assert.equal(await description().inputValue(), 'Rozpracovaný popis fotografie', 'A new upload preserves a custom draft description')
-    settings = { ...settings, version: 4 }
+    assert.deepEqual(saves[0], { ...contacts, seller_name: 'Testovací pekárna', public_contact_email: 'info@example.test', delivery_area_label: 'Praha 1 až 5', version: 1 })
+    await page.getByLabel('Název provozovatele', { exact: true }).fill('Rozepsaná změna')
+    settings = { ...settings, version: 3 }
     assert.equal((await save()).status(), 409)
     await page.locator('[data-form-error]').getByText('Nastavení mezitím změnil jiný správce.', { exact: false }).waitFor()
-    assert.equal(await preview().getAttribute('src'), customImage)
-    assert.equal(await description().inputValue(), 'Rozpracovaný popis fotografie')
-    assert.equal(await page.locator('#notice').isHidden(), true, 'A stale success notice must not obscure the current conflict')
-    assert.equal(settings.hero_image, '', 'A stale save must not change the published image')
+    assert.equal(await page.getByLabel('Název provozovatele', { exact: true }).inputValue(), 'Rozepsaná změna', 'Conflict preserves the contact draft')
+    assert.equal(await page.locator('#notice').isHidden(), true)
+    assert.equal(settings.seller_name, 'Testovací pekárna')
+    assert.equal(saves[1].version, 2)
+    await page.getByRole('button', { name: 'Obnovit', exact: true }).click()
+    await page.getByRole('heading', { name: 'Veřejné kontakty a provozovatel', exact: true }).waitFor()
+    assert.equal(await page.getByLabel('Název provozovatele', { exact: true }).inputValue(), 'Testovací pekárna')
+    await page.getByLabel('Název provozovatele', { exact: true }).fill('Po obnovení')
+    assert.equal((await save()).status(), 200)
     assert.equal(saves[2].version, 3)
-    await page.screenshot({ path: path.join(output, 'editor-desktop.png'), fullPage: true })
-    for (const width of [390, 320]) {
+    for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 844 })
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Editor fits ${width}px`)
       await page.screenshot({ path: path.join(output, `editor-${width}.png`), fullPage: true })
     }
-    assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ result: 'passed', checks: ['default photo and description', '80 MiB local limit', 'clear old upload error', 'pending upload controls', 'failed upload preserves photo', 'binary upload and cropped preview', 'explicit save', 'draft reset and save', 'custom description preserved on replacement', 'version conflict preserves draft', '390px and 320px layouts', 'no browser errors or deletion requests'], screenshots: output }, null, 2))
+    assert.deepEqual(errors, [], 'Contact editing makes no image-upload requests')
+    console.log(JSON.stringify({ result: 'passed', checks: ['intro photo controls removed', 'public contacts save without photo fields', 'version conflict preserves draft', 'refresh restores current contacts', 'desktop and mobile layouts', 'no browser errors or image-upload requests'], screenshots: output }, null, 2))
   } finally {
     await browser.close()
     await new Promise(resolve => server.close(resolve))

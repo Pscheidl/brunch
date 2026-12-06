@@ -172,7 +172,10 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     assert!(html.contains("id=\"server-content\""));
     assert!(html.contains("Bylinková houstička"));
     assert!(html.contains("Vyprodaná houstička"));
-    assert!(html.contains("Čerstvá houstička s bylinkovým sýrem."));
+    assert!(!html.contains("Čerstvá houstička s bylinkovým sýrem."));
+    assert!(!html.contains("hero-visual"));
+    assert!(!html.contains("src=\"/images/brunch-spread.webp\""));
+    assert!(html.contains("<h1>Na co máte chuť?</h1>"));
     assert!(html.contains(&format!("href=\"/?product={active}\"")));
     assert!(html.contains("/api/images/11111111-1111-4111-8111-111111111111"));
     assert!(html.contains("49,50"));
@@ -213,6 +216,7 @@ async fn product_pages_have_specific_metadata_and_reject_nonexistent_products() 
     let html = response.text().await.unwrap();
     assert!(title(&html).contains("Sýrová houstička"));
     assert_eq!(canonical(&html), format!("{PUBLIC_URL}/?product={active}"));
+    assert!(html.contains("Čerstvá houstička s bylinkovým sýrem."));
     assert!(html.contains("Pšeničná mouka, sýr, pažitka"));
     assert!(html.contains("Lepek, mléko"));
     assert!(html.contains("80 g"));
@@ -307,7 +311,9 @@ async fn metadata_and_visible_content_escape_untrusted_product_text() {
     for path in ["/".to_owned(), format!("/?product={id}")] {
         let html = app.get(&path).await.text().await.unwrap();
         assert!(html.contains("Sýr &amp; &lt;script&gt;alert(1)&lt;/script&gt;"));
-        assert!(html.contains("&lt;img src=x onerror=alert(2)&gt; &amp; chuť"));
+        if path != "/" {
+            assert!(html.contains("&lt;img src=x onerror=alert(2)&gt; &amp; chuť"));
+        }
         for executable in [
             "<script>alert(1)</script>",
             "<img src=x onerror=alert(2)>",

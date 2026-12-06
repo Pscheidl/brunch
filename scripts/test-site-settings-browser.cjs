@@ -6,8 +6,6 @@ const path = require('node:path')
 const http = require('node:http')
 
 const output = 'output/site-settings-browser'
-const defaultImage = 'images/brunch-spread.webp'
-const defaultAlt = 'Kváskový sendvič, jogurt s granolou a hummus se zeleninou na prostřeném stole'
 const selectedImage = '/api/images/8f14207b-3f35-4c15-99fa-1591443cac33'
 const selectedAlt = 'Vybraná fotografie svačiny z pekárny Mysterium Gaudi'
 const settings = { delivery_fee_cents: 0, free_delivery_from_cents: null, delivery_postal_codes: ['11000'], online_payment_enabled: false }
@@ -49,9 +47,7 @@ async function run(browser, base, name, options = {}) {
     }
     if (url.pathname === selectedImage) {
       imageRequests.push(url.pathname)
-      if (options.imageFailure === 'missing') return route.fulfill({ status: 404, body: 'Not found' })
-      if (options.imageFailure === 'malformed') return route.fulfill({ contentType: 'image/webp', body: 'invalid image bytes' })
-      return route.fulfill({ contentType: 'image/webp', body: await fs.readFile('public/images/brunch-spread.webp') })
+      return route.fulfill({ status: 404, body: 'Retired intro image' })
     }
     if (url.pathname === '/api/settings') return json({ ...settings, ...options.settings })
     if (url.pathname === '/api/products') return json([product])
@@ -64,34 +60,23 @@ async function run(browser, base, name, options = {}) {
   try {
     await page.goto(base)
     await page.locator('.product-card').waitFor()
-    const expectedSource = options.settings?.hero_image && !options.imageFailure ? selectedImage : defaultImage
-    const expectedAlt = expectedSource === defaultImage ? defaultAlt : selectedAlt
-    await page.waitForFunction(({ source, alt }) => {
-      const image = document.querySelector('.hero-visual > img')
-      return image?.getAttribute('src') === source && image.alt === alt && image.complete && image.naturalWidth > 0
-    }, { source: expectedSource, alt: expectedAlt })
     await page.evaluate(() => document.fonts.ready)
-    assert.equal(await page.locator('.hero-visual > img').count(), 1, 'one hero image')
-    assert.equal(await page.locator('.hero-copy').getByText('Z PEKÁRNY MYSTERIUM GAUDI', { exact: true }).count(), 1)
-    assert.match(await page.locator('.hero-copy > p').innerText(), /houstičky.*Mysterium Gaudi.*originální domácí receptury/)
-    const geometry = await page.evaluate(() => {
-      const box = selector => {
-        const rect = document.querySelector(selector).getBoundingClientRect()
-        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, bottom: rect.bottom }
-      }
-      return { image: box('.hero-visual > img'), copy: box('.hero-copy'), title: box('#hero-title'), bodyWidth: document.documentElement.scrollWidth, viewport: innerWidth, fit: getComputedStyle(document.querySelector('.hero-visual > img')).objectFit }
-    })
+    assert.equal(await page.locator('.hero-visual, .hero-copy').count(), 0, 'No intro image or large hero')
+    assert.equal(await page.locator('.product-card .catalog-description').count(), 0, 'Cards keep descriptions in the detail')
+    const geometry = await page.evaluate(() => ({
+      firstProductTop: document.querySelector('.product-card').getBoundingClientRect().top,
+      bodyWidth: document.documentElement.scrollWidth,
+      viewport: innerWidth
+    }))
     assert(geometry.bodyWidth <= geometry.viewport, `no horizontal overflow: ${JSON.stringify(geometry)}`)
-    assert(geometry.image.x >= 0 && geometry.image.right <= viewport.width, 'hero photo inside viewport')
-    assert(geometry.image.height > 0 && geometry.image.height <= 400, 'bounded photo height')
-    assert.equal(geometry.fit, 'cover')
-    if (viewport.width <= 600) assert(geometry.image.y > geometry.copy.bottom, 'mobile photo follows copy')
-    else assert(geometry.image.x > geometry.copy.right, 'desktop photo beside copy')
-    if (options.settings?.hero_image) assert.equal(imageRequests.length, 1, 'selected image loads once, including on failure')
-    else assert.equal(imageRequests.length, 0, 'default settings do not request uploaded photo')
-    if (options.screenshot) {
-      await page.screenshot({ path: `${output}/${options.screenshot}`, fullPage: true, animations: 'disabled', clip: { x: 0, y: 0, width: viewport.width, height: Math.ceil(geometry.image.bottom + 30) } })
-    }
+    assert(geometry.firstProductTop < viewport.height, 'Products are visible in the first screen')
+    assert.equal(imageRequests.length, 0, 'Retired intro images are never requested')
+    await page.locator('.product-card h3 a').click()
+    await page.locator('.product-dialog[open]').waitFor()
+    assert.match(await page.locator('.product-dialog').innerText(), /Svačina z pekárny Mysterium Gaudi/)
+    await page.keyboard.press('Escape')
+    await page.locator('.product-dialog[open]').waitFor({ state: 'hidden' })
+    if (options.screenshot) await page.screenshot({ path: `${output}/${options.screenshot}`, fullPage: true, animations: 'disabled' })
     passed.push(name)
   } finally {
     await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -104,15 +89,12 @@ async function main() {
   const { server, base } = await staticServer()
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
   try {
-    await run(browser, base, 'Older settings without hero fields retain default photo', { screenshot: 'default-desktop.png' })
-    await run(browser, base, 'Empty hero fields retain default photo and description', { settings: { hero_image: '', hero_image_alt: '' } })
-    const selected = { hero_image: selectedImage, hero_image_alt: selectedAlt }
-    await run(browser, base, 'Uploaded hero photo and description render on desktop', { settings: selected, screenshot: 'selected-desktop.png' })
-    await run(browser, base, 'Uploaded hero photo fits mobile layout', { settings: selected, viewport: { width: 390, height: 844 }, screenshot: 'selected-mobile.png' })
-    await run(browser, base, 'Uploaded hero photo fits narrow mobile layout', { settings: selected, viewport: { width: 320, height: 740 } })
-    await run(browser, base, 'Uploaded hero photo fits tablet layout', { settings: selected, viewport: { width: 768, height: 1024 }, screenshot: 'selected-tablet.png' })
-    await run(browser, base, 'Missing uploaded hero photo falls back to default and description', { settings: selected, imageFailure: 'missing' })
-    await run(browser, base, 'Malformed uploaded image falls back without repeated requests', { settings: selected, imageFailure: 'malformed' })
+    await run(browser, base, 'Menu starts directly with products', { screenshot: 'menu-desktop.png' })
+    const retired = { hero_image: selectedImage, hero_image_alt: selectedAlt }
+    await run(browser, base, 'Legacy hero settings do not reintroduce the intro image', { settings: retired })
+    await run(browser, base, 'Menu and detail fit mobile', { settings: retired, viewport: { width: 390, height: 844 }, screenshot: 'menu-mobile.png' })
+    await run(browser, base, 'Menu and detail fit narrow mobile', { settings: retired, viewport: { width: 320, height: 740 } })
+    await run(browser, base, 'Menu and detail fit tablet', { settings: retired, viewport: { width: 768, height: 1024 }, screenshot: 'menu-tablet.png' })
     assert.deepEqual(errors, [], 'no uncaught errors or unexpected API requests')
     const result = { passed, errors, screenshots: output }
     await fs.writeFile(`${output}/results.json`, `${JSON.stringify(result, null, 2)}\n`)

@@ -353,7 +353,7 @@ async fn settings(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let site = site_settings::read(&state.pool).await?;
     let pickup = pickup::read(&state.pool).await?;
     Ok(Json(
-        json!({"delivery_fee_cents":delivery_fee_cents,"free_delivery_from_cents":free_delivery_from_cents,"delivery_postal_codes":delivery_postal_codes,"online_payment_enabled":state.config.teya.is_some(),"hero_image":site.hero_image,"hero_image_alt":site.hero_image_alt,"public_contact_email":site.public_contact_email,"public_contact_phone":site.public_contact_phone,"seller_name":site.seller_name,"seller_address":site.seller_address,"seller_ico":site.seller_ico,"delivery_area_label":site.delivery_area_label,"pickup":pickup,"banquet_minimum_quantity":banquet_minimum_quantity}),
+        json!({"delivery_fee_cents":delivery_fee_cents,"free_delivery_from_cents":free_delivery_from_cents,"delivery_postal_codes":delivery_postal_codes,"online_payment_enabled":state.config.teya.is_some(),"public_contact_email":site.public_contact_email,"public_contact_phone":site.public_contact_phone,"seller_name":site.seller_name,"seller_address":site.seller_address,"seller_ico":site.seller_ico,"delivery_area_label":site.delivery_area_label,"pickup":pickup,"banquet_minimum_quantity":banquet_minimum_quantity}),
     ))
 }
 

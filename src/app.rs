@@ -1258,25 +1258,34 @@ fn Home() -> impl IntoView {
         <a class="skip-link" href="#nabidka">"Přejít na nabídku"</a>
         <header class="site-header"><div class="header-inner page-width">
             <Brand/>
-            <nav class="desktop-nav" aria-label="Hlavní navigace"><a href="#nabidka" class="active">"Naše nabídka"</a><a href="#jak-to-funguje">"Jak to funguje"</a></nav>
+            <nav class="desktop-nav" aria-label="Hlavní navigace"><a href="#nabidka" class="active">"Nabídka"</a><a href="/team/">"Pro firmy"</a><a href="#nase-pekarna">"Naše pekárna"</a></nav>
             <div class="header-actions"><button class="account-button" aria-label=move || if shop.user.get().is_some() {"Můj účet"} else {"Přihlásit"} on:click=move |_| shop.open_account()><Icon name="person"/><span>{move || if shop.user.get().is_some() {"Můj účet"} else {"Přihlásit"}}</span></button><button class="header-cart" on:click=move |_| shop.open_cart() aria-label=move || format!("Otevřít košík, {} kusů",catalog::quantity(&shop.cart.get()))><Icon name="bag"/><span class="cart-label">"Košík"</span><span class="cart-count">{move ||catalog::quantity(&shop.cart.get())}</span></button></div>
         </div></header>
         <main>
             <Show when=move ||shop.payment_recovery.get().is_some()><div class="page-width api-message" role="status"><p>"Máte uloženou objednávku s online platbou. Ověřte její stav nebo pokračujte v platbě."</p><button class="button secondary" on:click=move |_|shop.resume_payment()>"Otevřít uloženou objednávku"</button></div></Show>
-            <section class="hero page-width" aria-labelledby="hero-title"><div class="hero-copy"><div class="eyebrow"><span class="status-dot"></span>"Z PEKÁRNY MYSTERIUM GAUDI"</div><h1 id="hero-title">"Dobrá pauza."<br/><span>"Lepší den."</span></h1><p>"Jedinečné houstičky z pekárny Mysterium Gaudi, pečené podle originální domácí receptury. Poctivý základ našich svačin, doplněný čerstvými surovinami."</p><a class="button primary hero-cta" href="#nabidka">"Vybrat svačiny"</a></div><div class="hero-visual"><HeroPhoto shop/><div class="photo-caption"><span class="caption-icon"><Icon name="sun"/></span><div><strong>"Malá pauza. Velká radost."</strong><span>"Dobré věci si zaslouží svůj čas."</span></div></div><span class="photo-index">"01 / DOBRÉ RÁNO"</span></div></section>
-            <div class="page-width"><DeliveryPanel shop/></div>
-            <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><h2 id="catalog-title">"Na co máte chuť?"</h2></div>
-                <div class="catalog-team"><span>"Objednáváte s kolegy?"</span><a href="/team/">"Společný košík"<Icon/></a></div>
-                <div class="filter-bar"><div class="categories" role="group" aria-label="Kategorie svačin">{move || {let mut names = vec![String::new()]; for p in shop.products.get() {if !p.category.is_empty() && !names.contains(&p.category) {names.push(p.category);}} names.into_iter().map(move |name| {let active=name.clone(); let pressed=name.clone(); let choose=name.clone(); let label=if name.is_empty() {"Vše".to_owned()} else if name=="Vše" {"Kategorie Vše".to_owned()} else {name}; view! {<button class:active=move ||category.get()==active aria-pressed=move ||category.get()==pressed on:click=move |_|category.set(choose.clone())>{label}</button>}}).collect_view()}}</div></div>
-                <label class="favorite-filter"><input type="checkbox" prop:checked=move ||only_favorites.get() on:change=move |ev|only_favorites.set(event_target_checked(&ev))/>{"Moje oblíbené"}</label><label class="catalog-search"><Icon name="bag"/><input type="search" aria-label="Hledat v nabídce" placeholder="Najít oblíbenou svačinu…" prop:value=move ||search.get() on:input=move |ev|search.set(event_target_value(&ev))/></label>
+            <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title">
+                <div class="catalog-intro">
+                    <div class="catalog-intro-copy"><p class="eyebrow">"Z PEKÁRNY MYSTERIUM GAUDI"</p><h1 id="catalog-title">"Na co máte chuť?"</h1><p>"Poctivě upečeno. Připraveno pro vaši pauzu."</p></div>
+                    <button class="catalog-delivery" type="button" on:click=move |_|{shop.check_delivery_date();open_dialog(shop.delivery_dialog);}>
+                        {move ||view!{<Icon name=if shop.pickup.get(){"store"}else{"truck"}/>}}
+                        <span><strong>{move ||if shop.pickup.get(){"Osobní odběr v pekárně".to_owned()}else if shop.details.postal.get().is_empty(){"Kam vám přivezeme něco dobrého?".to_owned()}else{format!("Doručení · PSČ {}",shop.details.postal.get())}}</strong><small>{move ||shop.delivery_info()}</small></span><Icon name="chevron"/>
+                    </button>
+                </div>
+                <div class="catalog-toolbar">
+                    <div class="categories" role="group" aria-label="Kategorie svačin">{move || {let mut names = vec![String::new()]; for p in shop.products.get() {if !p.category.is_empty() && !names.contains(&p.category) {names.push(p.category);}} names.into_iter().map(move |name| {let active=name.clone(); let pressed=name.clone(); let choose=name.clone(); let label=if name.is_empty() {"Vše".to_owned()} else if name=="Vše" {"Kategorie Vše".to_owned()} else {name}; view! {<button class:active=move ||category.get()==active aria-pressed=move ||category.get()==pressed on:click=move |_|category.set(choose.clone())>{label}</button>}}).collect_view()}}</div>
+                    <label class="catalog-search"><Icon name="search"/><input type="search" aria-label="Hledat v nabídce" placeholder="Najít něco dobrého…" prop:value=move ||search.get() on:input=move |ev|search.set(event_target_value(&ev))/></label>
+                </div>
+                <div class="catalog-meta"><h2>"Naše nabídka"<span class="result-meta" role="status">{move ||if shop.ready.get() {let n=filtered().len();format!("{n} {}",match n {1=>"položka",2..=4=>"položky",_=>"položek"})}else{String::new()}}</span></h2><label class="favorite-filter"><input type="checkbox" prop:checked=move ||only_favorites.get() on:change=move |ev|only_favorites.set(event_target_checked(&ev))/><Icon name="heart"/>"Moje oblíbené"</label></div>
+                <Show when=move ||filtered().iter().any(|p|p.banquet)><p class="catalog-banquet-note"><Icon name="info"/>{move ||format!("Banketní pečivo celkem od {} ks. Druhy můžete kombinovat, každý má vlastní minimum.",shop.settings.get().banquet_minimum_quantity)}</p></Show>
                 <Show when=move ||shop.loading.get()><p class="shop-status" role="status">"Načítáme čerstvou nabídku…"</p></Show>
                 <Show when=move ||!shop.error.get().is_empty()><div class="api-message error" role="alert"><p>{move ||shop.error.get()}</p><button class="button secondary" on:click=move |_|shop.refresh()>"Zkusit znovu"</button></div></Show>
                 <Show when=move ||!shop.notice.get().is_empty()><div class="api-message" role="status">{move ||shop.notice.get()}</div></Show>
-                <div class="result-meta" role="status">{move ||if shop.ready.get() {format!("{} položek v nabídce",filtered().len())} else {String::new()}}</div>
                 <div class="product-grid"><For each=filtered key=|p| (p.id,p.version,p.price_cents,p.stock) children=move |product| view! {<ProductCard product shop/>}/></div>
                 <Show when=move ||shop.ready.get() && filtered().is_empty()><div class="empty-results"><Icon name="leaf"/><h3>"Tady je zatím prázdno."</h3><p>"Zkuste jinou kategorii nebo hledání. Nabídku průběžně doplňujeme."</p><button class="button secondary" on:click=move |_|{category.set(String::new());only_favorites.set(false);search.set(String::new());}>"Zobrazit celou nabídku"</button></div></Show>
                 <p class="catalog-disclaimer">"Konečné ceny včetně případné DPH."</p>
             </section>
+            <section class="team-banner page-width"><div><h2>"Dobrá pauza. Společně."</h2><p>"Na poradu, pro celý tým nebo jen tak pro radost."</p></div><a class="button secondary" href="/team/"><Icon name="people"/>"Objednáváme s kolegy"</a></section>
+            <section class="bakery-section page-width" id="nase-pekarna" aria-labelledby="bakery-title"><div><p class="eyebrow">"PEKÁRNA MYSTERIUM GAUDI"</p><h2 id="bakery-title">"Dobrá pauza začíná poctivým pečivem."</h2></div><p>"Naše houstičky pečeme podle originální domácí receptury. Doplňujeme je čerstvými surovinami a připravujeme na malé pauzy i společná setkání."</p></section>
             <section class="how-section page-width" id="jak-to-funguje" aria-labelledby="how-title"><div class="section-heading"><div><p class="eyebrow">"PAUZA BEZ STAROSTÍ"</p><h2 id="how-title">"Vy máte svůj den. My svačinu."</h2></div></div><div class="steps-grid"><article><span class="step-number">"01"</span><h3>"Vyberte si podle chuti"</h3><p>"Slané, sladké nebo něco do misky. Složení i alergeny najdete u každé svačiny."</p></article><article><span class="step-number">"02"</span><h3>"Vyberte převzetí a termín"</h3><p>{move ||if shop.settings.get().pickup.enabled {"Zvolte doručení na adresu nebo osobní odběr. V kalendáři vyberete den a čas, který vám vyhovuje."} else {"Vyplníte adresu a kontakt pro kurýra. V kalendáři vyberete den a čas, který vám vyhovuje."}}</p></article><article><span class="step-number">"03"</span><h3>{move ||if shop.settings.get().online_payment_enabled {"Zaplaťte, jak vám to vyhovuje"} else {"Zaplaťte při převzetí"}}</h3><p>{move ||if shop.settings.get().online_payment_enabled {"Online kartou přes Teya, nebo kartou či hotově při převzetí. Objednávku s online platbou přijmeme po zaplacení."} else {"Kartou nebo hotově. Přijetí objednávky vám pošleme e-mailem, termín následně potvrdíme."}}</p></article></div></section>
         </main>
         <ContactDetails shop/>
@@ -1306,36 +1315,6 @@ fn product_image(product: &Product) -> impl IntoView + use<> {
     leptos::either::Either::Right(view! { <span class=class aria-hidden="true"></span> })
 }
 #[component]
-fn HeroPhoto(shop: Shop) -> impl IntoView {
-    let failed_source = RwSignal::new(None::<String>);
-    let source = move || {
-        let requested = shop.settings.with(|settings| settings.hero_image.clone());
-        if requested.is_empty() || failed_source.get().as_deref() == Some(requested.as_str()) {
-            catalog::DEFAULT_HERO_IMAGE.to_owned()
-        } else {
-            requested
-        }
-    };
-    view! {
-        <img src=source
-            alt=move || if source() == catalog::DEFAULT_HERO_IMAGE {
-                catalog::DEFAULT_HERO_ALT.to_owned()
-            } else {
-                shop.settings.with(|settings| settings.hero_image_alt.clone())
-            }
-            width="1536" height="1024" fetchpriority="high"
-            on:error=move |event| {
-                let image = event_target::<web_sys::HtmlElement>(&event);
-                if let Some(failed) = image.get_attribute("src")
-                    && failed != catalog::DEFAULT_HERO_IMAGE
-                {
-                    failed_source.set(Some(failed));
-                }
-            }/>
-    }
-}
-
-#[component]
 fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
     let id = product.id;
     let image = product_image(&product);
@@ -1343,16 +1322,17 @@ fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
         <article class="product-card" class:in-cart={move ||shop.count(id)>0}>
             <a class="product-photo photo-frame" href=format!("/?product={id}") aria-label=format!("Podrobnosti: {}",product.name) on:click=move |event: leptos::ev::MouseEvent|{
                 if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}
-            }>
-                {image}<span class="product-tag">{product.tag}</span><span class="photo-detail">"Složení a alergeny"<Icon name="plus"/></span>
-            </a>
-            <FavoriteButton id shop/><div class="product-info"><div class="product-meta">{(!product.category.is_empty()).then(|| view! {<span>{product.category}</span>})}<span>{product.weight}</span>{product.banquet.then(|| view! {<span>"Banketní pečivo"</span>})}{(product.minimum_quantity>1).then(|| view! {<span>{format!("Od {} ks",product.minimum_quantity)}</span>})}</div><h3><a href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}}>{product.name}</a></h3>
-                <CatalogDescription text=product.description/>
-                <div class="product-bottom"><span class="product-price">{money(product.price_cents)}<small>{if product.minimum_quantity.max(1)>1 {format!("{} ks od {}",product.minimum_quantity.max(1),money(product.price_cents.saturating_mul(i64::from(product.minimum_quantity.max(1)))))}else {" / ks".into()}}</small></span><QuantityControl id shop/></div></div>
+            }>{image}{(!product.tag.trim().is_empty()).then(||view!{<span class="product-tag">{product.tag}</span>})}</a>
+            <FavoriteButton id shop/>
+            <div class="product-info">
+                <h3><a id=format!("product-link-{id}") href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}}>{product.name}</a></h3>
+                <div class="product-meta"><span>{product.weight}</span>{(product.minimum_quantity>1).then(|| view! {<span class="product-minimum">{format!("Min. {} ks",product.minimum_quantity)}</span>})}</div>
+                <div class="product-bottom"><span class="product-price">{money(product.price_cents)}<small class="product-unit">" / ks"</small>{(product.minimum_quantity>1).then(||view!{<small class="product-minimum-total">{format!("{} ks · {}",product.minimum_quantity,money(product.price_cents.saturating_mul(i64::from(product.minimum_quantity))))}</small>})}</span><QuantityControl id shop/></div>
+                <a class="product-detail-link" href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event){event.prevent_default();shop.open_product(id);}}>"Detail a alergeny"</a>
+            </div>
         </article>
     }
 }
-
 #[component]
 fn CatalogDescription(text: String) -> impl IntoView {
     let content = catalog_description::lines(&text)
@@ -1433,12 +1413,29 @@ fn QuantityControl(id: i64, shop: Shop) -> impl IntoView {
                 .map_or((1, 0), |p| (p.minimum(), p.maximum()))
         })
     };
-    let add_label = move || match bounds() {
-        (min, max) if max < min => "Vyprodáno".to_owned(),
-        (min, _) if min > 1 => format!("Přidat {min} ks"),
-        _ => "Přidat".to_owned(),
+    let add_label = move || {
+        let needs_variant = shop.products.with(|products| {
+            products.iter().find(|p| p.id == id).is_some_and(|p| {
+                !p.variants.is_empty()
+                    && !shop
+                        .variants
+                        .with(|v| v.get(&id).is_some_and(|v| p.variants.contains(v)))
+            })
+        });
+        if needs_variant && bounds().1 >= bounds().0 {
+            return "Vybrat variantu".to_owned();
+        }
+        match bounds() {
+            (min, max) if max < min => "Vyprodáno".to_owned(),
+            (min, _) if min > 1 => format!("Přidat {min} ks"),
+            _ => "Přidat".to_owned(),
+        }
     };
     let add_description = move || {
+        let label = add_label();
+        if label == "Vybrat variantu" || label == "Vyprodáno" {
+            return format!("{label}: {}", name());
+        }
         let min = bounds().0;
         if min > 1 {
             format!("Přidat {min} ks do košíku: {}", name())
@@ -1460,6 +1457,30 @@ fn QuantityControl(id: i64, shop: Shop) -> impl IntoView {
         </Show>
     }
 }
+
+fn restore_product_focus(id: i64) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use leptos::wasm_bindgen::JsCast;
+        if let Some(document) = web_sys::window().and_then(|window| window.document())
+            && document.active_element().is_some_and(|element| {
+                element.tag_name() == "BODY"
+                    || element
+                        .closest(".product-dialog:not([open])")
+                        .ok()
+                        .flatten()
+                        .is_some()
+            })
+            && let Some(link) = document.get_element_by_id(&format!("product-link-{id}"))
+            && let Ok(link) = link.dyn_into::<web_sys::HtmlElement>()
+        {
+            let _ = link.focus();
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = id;
+}
+
 #[component]
 fn ProductDialog(shop: Shop) -> impl IntoView {
     view! {
@@ -1468,61 +1489,30 @@ fn ProductDialog(shop: Shop) -> impl IntoView {
             if !shop.product_dialog.get().is_some_and(|dialog| dialog.open()) {
                 set_product_url(None,false);
                 update_product_metadata(None);
+                restore_product_focus(shop.selected_product.get_untracked());
             }
         }>
             <button class="icon-button floating-close" aria-label="Zavřít detail svačiny" on:click=move |_|close_dialog(shop.product_dialog)><Icon name="close"/></button>
-            {move ||shop.products.get().into_iter().find(|p|p.id==shop.selected_product.get()).map(|p|view! {
-                <div class="detail-photo photo-frame" role="img" aria-label=p.name.clone()>{product_image(&p)}</div><div class="detail-content"><div class="product-meta"><span>{p.tag}</span><span>{p.weight}</span>{p.banquet.then(|| view! {<span>"Banketní pečivo"</span>})}{(p.minimum_quantity>1).then(|| view! {<span>{format!("Minimální odběr {} ks",p.minimum_quantity)}</span>})}</div><h2 id="product-title">{p.name}</h2><p>{p.description}</p>{p.banquet.then(||view!{<p class="banquet-product-hint">{move ||format!("Banketní pečivo objednávejte celkem od {} ks. Do společného minima můžete kombinovat různé druhy.",shop.settings.get().banquet_minimum_quantity)}</p>})}<h3>"Co je uvnitř"</h3><p>{if p.ingredients.trim().is_empty() {"Složení zatím nebylo doplněno. Před objednáním si je prosím ověřte u obsluhy.".into()}else{p.ingredients.clone()}}</p><h3>"Alergeny"</h3><p>{catalog::allergen_label(&p.allergens)}</p><VariantSelector id=p.id shop/><a class="text-button product-permalink" href=format!("/?product={}",p.id)>"Odkaz na tuto svačinu"</a><div class="product-bottom"><strong class="product-price">{money(p.price_cents)}</strong><QuantityControl id=p.id shop/></div></div>
+            {move ||shop.products.get().into_iter().find(|p|p.id==shop.selected_product.get()).map(|p|{
+                let summary=catalog_description::summary(&p.description);
+                let long_description=summary!=p.description.trim();
+                view! {
+                    <div class="product-detail-layout">
+                        <div class="detail-visual"><div class="detail-photo photo-frame" role="img" aria-label=p.name.clone()>{product_image(&p)}</div><p class="detail-provenance">"Z pekárny Mysterium Gaudi"</p></div>
+                        <div class="detail-content">
+                            <div class="product-meta">{(!p.category.is_empty()).then(||view!{<span>{p.category}</span>})}<span>{p.weight}</span>{(!p.tag.trim().is_empty()).then(||view!{<span>{p.tag}</span>})}</div>
+                            <h2 id="product-title">{p.name}</h2><p class="detail-summary">{summary}</p>
+                            <div class="detail-purchase"><VariantSelector id=p.id shop/><div class="product-bottom"><div><strong class="product-price">{money(p.price_cents)}<small class="product-unit">" / ks"</small></strong>{(p.minimum_quantity>1).then(||view!{<p class="detail-minimum">{format!("Minimální odběr {} ks · {}",p.minimum_quantity,money(p.price_cents.saturating_mul(i64::from(p.minimum_quantity))))}</p>})}</div><QuantityControl id=p.id shop/></div></div>
+                            {p.banquet.then(||view!{<p class="banquet-product-hint">{move ||format!("Banketní pečivo celkem od {} ks. Různé druhy lze kombinovat.",shop.settings.get().banquet_minimum_quantity)}</p>})}
+                            <section class="detail-allergens" aria-label="Alergeny"><h3>"Alergeny"</h3><p>{catalog::allergen_label(&p.allergens)}</p></section>
+                            <details class="detail-ingredients"><summary>"Úplné složení"</summary><p>{if p.ingredients.trim().is_empty(){"Složení zatím nebylo doplněno. Před objednáním si je prosím ověřte u obsluhy.".into()}else{p.ingredients}}</p></details>
+                            {long_description.then(||view!{<details class="detail-description"><summary>"Více o produktu"</summary><CatalogDescription text=p.description/></details>})}
+                            <a class="text-button product-permalink" href=format!("/?product={}",p.id)>"Odkaz na tuto svačinu"</a>
+                        </div>
+                    </div>
+                }
             })}
         </dialog>
-    }
-}
-#[component]
-fn DeliveryPanel(shop: Shop) -> impl IntoView {
-    view! {
-        <section class="delivery-strip" aria-label="Nastavení převzetí">
-            <FulfillmentChoice shop prefix="summary" compact=true/>
-            <div class="delivery-summary">
-                <button class="delivery-selector delivery-destination" type="button" on:click=move |_| {
-                    shop.check_delivery_date();
-                    open_dialog(shop.delivery_dialog);
-                }>
-                    <Icon name="pin"/>
-                    <span>
-                        <small>{move ||if shop.pickup.get() {"MÍSTO ODBĚRU"} else {"VAŠE ADRESA"}}</small>
-                        <strong>{move ||if shop.pickup.get() {
-                            shop.pickup_selection.get().map(|p|p.name).unwrap_or_else(||"Osobní odběr".into())
-                        } else if shop.details.postal.get().is_empty() {
-                            "Kam to přivezeme?".into()
-                        } else {
-                            format!("PSČ {}",shop.details.postal.get())
-                        }}</strong>
-                        <span class="delivery-address-detail">{move ||if shop.pickup.get() {
-                            shop.pickup_selection.get().map(|p|format!("{}, {} {}",p.street,p.postal_code,p.city)).unwrap_or_default()
-                        } else {
-                            "Zadat nebo změnit PSČ".into()
-                        }}</span>
-                    </span>
-                    <Icon name="chevron"/>
-                </button>
-                <button class="delivery-selector" type="button" on:click=move |_| {
-                    shop.check_delivery_date();
-                    open_dialog(shop.delivery_dialog);
-                }>
-                    <Icon name="clock"/>
-                    <span><small>"POŽADOVANÝ TERMÍN"</small><strong>{move ||shop.delivery_label()}</strong></span>
-                    <Icon name="chevron"/>
-                </button>
-                <div class="delivery-price" aria-live="polite" aria-atomic="true">
-                    {move ||view!{<Icon name=if shop.pickup.get() {"bag"}else{"truck"}/>}}
-                    <span>{move ||shop.delivery_info()}
-                        <Show when=move ||shop.pickup.get() && shop.pickup_selection.get().is_some_and(|p|p.parking_free)>
-                            <span class="pickup-parking">"Parkování zdarma"</span>
-                        </Show>
-                    </span>
-                </div>
-            </div>
-        </section>
     }
 }
 #[component]
@@ -1631,48 +1621,50 @@ fn CheckoutStepper(shop: Shop) -> impl IntoView {
 fn CartDialog(shop: Shop) -> impl IntoView {
     let d = shop.details;
     view! {
-        <dialog node_ref=shop.cart_dialog class="cart-dialog checkout-dialog" aria-labelledby="cart-title">
-            <div class="dialog-heading"><div><p class="eyebrow">"VAŠE DOBRÁ PAUZA"</p><h2 id="cart-title" node_ref=shop.cart_title tabindex="-1">{move ||match shop.step.get() {1=>if shop.pickup.get() {"Kdy si objednávku vyzvednete?"}else{"Kam to přivezeme?"},2=>"Už jen poslední krok.",3=>match shop.confirmation.get().map(|o|o.status).as_deref() {Some("awaiting_payment")=>"Čekáme na zaplacení.",Some("cancelled")=>"Objednávka byla zrušena.",Some("expired")=>"Platnost objednávky vypršela.",_=>"Objednávku jsme přijali."},_=>"Váš košík"}}</h2></div><button class="icon-button" aria-label="Zavřít košík" on:click=move |_|close_dialog(shop.cart_dialog)><Icon name="close"/></button></div>
-            <Show when={move ||shop.step.get()==3 ||catalog::quantity(&shop.cart.get())>0} fallback=move ||view! {<div class="empty-cart"><span class="empty-cart-icon"><Icon name="bag"/></span><h3>"Vaše pauza je zatím prázdná."</h3><p>"Přidejte si něco dobrého z naší nabídky."</p><Show when=move ||!shop.order_error.get().is_empty()><div class="api-message error" role="alert">{move ||shop.order_error.get()}</div></Show><button class="button primary" on:click=move |_|close_dialog(shop.cart_dialog)>"Jdu si vybrat"<Icon/></button></div>}>
-                <CheckoutStepper shop/>
-                <div class="checkout-body" node_ref=shop.cart_content>
-                    <BanquetMinimum shop/>
-                    <Show when=move ||!shop.notice.get().is_empty()><div class="api-message" role="status">{move ||shop.notice.get()}</div></Show>
-                    <Show when=move ||!shop.error.get().is_empty()><div class="api-message error" role="alert"><p>{move ||shop.error.get()}</p><button class="button secondary" on:click=move |_|shop.refresh()>"Obnovit nabídku"</button></div></Show>
-                    <section data-checkout-step="cart" hidden=move ||shop.step.get()!=0 aria-label="Obsah košíku">
-                        <Show when=move ||!shop.pickup.get() && shop.settings.get().free_delivery_from_cents.is_some()><div class="free-delivery"><Icon name="truck"/><p>{move ||{let limit=shop.settings.get().free_delivery_from_cents.unwrap_or(0);if shop.subtotal()>=limit {"Doručení máte od nás. Dobrou chuť!".into()} else {format!("Ještě {} a doručení máte zdarma.",money(limit.saturating_sub(shop.subtotal())))}}}</p><progress max=move ||shop.settings.get().free_delivery_from_cents.unwrap_or(1).max(1) value=move ||shop.subtotal() aria-label="Do dopravy zdarma"/></div></Show>
-                        <FulfillmentChoice shop prefix="cart"/><PickupDetails shop/><div class="cart-items"><For each={move ||shop.products.get().into_iter().filter(|p|shop.count(p.id)>0).collect::<Vec<_>>()} key=|p|(p.id,p.version,p.price_cents) children=move |p|view! {<article class="cart-item"><div class="cart-item-photo photo-frame" role="img" aria-label=p.name.clone()>{product_image(&p)}</div><div class="cart-item-info"><h3>{p.name.clone()}</h3>{p.banquet.then(||view!{<small class="banquet-product-label">"Banketní pečivo"</small>})}<VariantSelector id=p.id shop/><p>{p.weight}" · "{money(p.price_cents)}" / ks"</p><div class="cart-item-actions"><QuantityControl id=p.id shop/><button class="text-button" aria-label=format!("Odebrat celou položku: {}",p.name) disabled=move ||shop.submitting.get() on:click=move |_|shop.set_quantity(p.id,0)>"Odebrat"</button><strong>{move ||money(p.price_cents.saturating_mul(i64::from(shop.count(p.id))))}</strong></div></div></article>}/></div>
-                        <CartTotals shop/><button class="button primary full-width" disabled=move ||!shop.ready.get() ||!shop.banquet_can_continue() on:click=move |_|{if shop.banquet_can_continue(){shop.go(1);}}>{move ||if shop.pickup.get() {"Pokračovat k osobnímu odběru"}else{"Pokračovat k doručení"}}<Icon/></button><p class="checkout-reassurance"><Icon name="check"/>"Bez přihlašování. Za pár chvil hotovo."</p><CartSuggestions shop/>
-                    </section>
-                    <section data-checkout-step="delivery" hidden=move ||shop.step.get()!=1 aria-label="Údaje pro převzetí">
-                        <div class="checkout-guest"><span class="checkout-guest-icon"><Icon name="person"/></span><div><strong>{move ||if shop.user.get().is_some() {"Jste přihlášeni"} else {"Nakoupíte i bez přihlášení"}}</strong><span>"Objednávky ukládáme k zadanému e-mailu. První objednávkou vám automaticky vytvoříme účet bez hesla."</span></div></div>
-                        <Show when=move ||shop.user.get().is_none()><button class="text-button optional-login" type="button" on:click=move |_|shop.open_account()>"Mám účet, přihlásit se"</button></Show>
-                        <form class="checkout-form" on:submit=move |ev|{ev.prevent_default();if shop.check_delivery_date() && shop.can_fulfill() && shop.banquet_can_continue() {shop.go(2);}}>
-                            <FulfillmentChoice shop prefix="checkout"/><PickupDetails shop/><Show when=move ||!shop.order_error.get().is_empty()><p class="api-message error" role="alert">{move ||shop.order_error.get()}</p></Show><Show when=move ||!shop.pickup.get()><fieldset class="checkout-fieldset"><legend>"Doručovací adresa"</legend><crate::address::StreetAddress street=d.street city=d.city postal=d.postal/><div class="form-row address-row"><label class="form-field">"Město"<input name="city" autocomplete="address-level2" pattern=r".*\S.*" required maxlength="100" prop:value=move ||d.city.get() on:input=move |ev|d.city.set(event_target_value(&ev))/></label><label class="form-field">"PSČ"<input name="postal-code" aria-describedby="checkout-postal-status" autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{5}" title="Zadejte pět číslic, například 110 00" required prop:value=move ||d.postal.get() on:input=move |ev|update_postal_input(&ev,d.postal)/></label></div><PostalAvailability shop id="checkout-postal-status"/></fieldset></Show><fieldset class="checkout-fieldset"><legend>"Doplňující údaje"</legend><label class="form-field">{move ||if shop.pickup.get() {"Poznámka k odběru (nepovinné)"}else{"Pokyny pro doručení (nepovinné)"}}<textarea name="notes" rows="3" maxlength="2000" prop:value=move ||d.notes.get() on:input=move |ev|d.notes.set(event_target_value(&ev))></textarea></label><label class="form-field">"Firma (nepovinné)"<input name="organization" autocomplete="organization" maxlength="200" prop:value=move ||d.organization.get() on:input=move |ev|d.organization.set(event_target_value(&ev))/></label></fieldset><fieldset class="checkout-fieldset"><legend>"Kontaktní údaje"</legend>
-                                <label class="form-field">"Jméno příjemce"<input name="name" autocomplete="name" required pattern=r".*\S.*" maxlength="200" prop:value=move ||d.name.get() on:input=move |ev|d.name.set(event_target_value(&ev))/></label>
-                                <label class="form-field">{move ||if shop.pickup.get() {"Kontaktní telefon"}else{"Telefon pro kurýra"}}<input type="tel" name="tel" autocomplete="tel" required pattern=r".*[0-9].*" title="Zadejte telefonní číslo" maxlength="40" prop:value=move ||d.phone.get() on:input=move |ev|d.phone.set(event_target_value(&ev))/></label>
-                                <label class="form-field">"E-mail"<input type="email" name="email" autocomplete="email" required maxlength="254" prop:value=move ||d.email.get() on:input=move |ev|d.email.set(event_target_value(&ev))/></label></fieldset>
-                            <CheckoutBilling shop/>
-                            <fieldset class="checkout-fieldset"><legend>"Kdy se vám to hodí?"</legend><DeliveryFields shop prefix="checkout"/></fieldset>
-                            <Show when=move ||!shop.pickup.get() && !shop.can_fulfill()><p class="field-hint" role="status">"Pro pokračování ověřte PSČ v doručovací adrese."</p></Show><div class="checkout-next-total"><span>{move ||if shop.pickup.get() {"Celkem při osobním odběru"} else {"Celkem včetně doručení"}}</span><strong>{move ||money(shop.total())}</strong></div><button class="button primary full-width" type="submit" disabled=move ||!shop.can_fulfill() ||!shop.banquet_can_continue() ||shop.day.get().is_empty() ||shop.slot.get().is_empty()>"Zkontrolovat objednávku"<Icon/></button><button class="text-button checkout-back" type="button" on:click=move |_|shop.go(0)><Icon name="back"/>"Zpět do košíku"</button>
-                        </form>
-                    </section>
-                    <section data-checkout-step="payment" hidden=move ||shop.step.get()!=2 aria-label="Platba a kontrola objednávky">
-                        <div class="checkout-review"><div class="checkout-section-heading"><h3>"Vaše dobrá pauza"</h3><button class="text-button" disabled=move ||shop.submitting.get() type="button" on:click=move |_|shop.go(1)>"Upravit převzetí"</button></div><CheckoutAddress shop/><Show when=move ||!shop.pickup.get()><PostalAvailability shop id="review-postal-status"/></Show><CheckoutItems shop/><Show when=move ||d.billing_enabled.get()><p class="field-hint">{move ||format!("Fakturační údaje: {}, {}, IČO {}",d.billing_name.get(),d.billing_address.get(),d.billing_company_id.get())}</p></Show></div>
-                        <fieldset class="payment-options" disabled=move ||shop.submitting.get()><legend>"Jak zaplatíte?"</legend><Show when=move ||shop.settings.get().online_payment_enabled><label class="payment-option" class:selected=move ||shop.payment.get()=="card"><input type="radio" name="payment-method" value="card" prop:checked=move ||shop.payment.get()=="card" on:change=move |_|shop.payment.set("card".into())/><Icon name="card"/><span><strong>"Online kartou"</strong><small>"Bezpečně na platební bráně Teya"</small></span></label></Show><label class="payment-option" class:selected=move ||shop.payment.get()=="card_on_delivery"><input type="radio" name="payment-method" value="card_on_delivery" prop:checked=move ||shop.payment.get()=="card_on_delivery" on:change=move |_|shop.payment.set("card_on_delivery".into())/><Icon name="card"/><span><strong>{move ||if shop.pickup.get() {"Kartou při vyzvednutí"}else{"Kartou při doručení"}}</strong><small>"Přiložíte kartu nebo telefon k terminálu"</small></span></label><label class="payment-option" class:selected=move ||shop.payment.get()=="cash_on_delivery"><input type="radio" name="payment-method" value="cash_on_delivery" prop:checked=move ||shop.payment.get()=="cash_on_delivery" on:change=move |_|shop.payment.set("cash_on_delivery".into())/><Icon name="wallet"/><span><strong>{move ||if shop.pickup.get() {"Hotově při vyzvednutí"}else{"Hotově při doručení"}}</strong><small>{move ||if shop.pickup.get() {"Zaplatíte obsluze při vyzvednutí"}else{"Zaplatíte kurýrovi při převzetí"}}</small></span></label></fieldset>
-                        <CartTotals shop/>
-                        <Show when=move ||!shop.order_error.get().is_empty()><div class="api-message error" role="alert">{move ||shop.order_error.get()}</div></Show>
-                        <p class="field-hint checkout-order-info">{move ||if shop.payment.get()=="card" {"Odesláním vytvoříte objednávku s povinností platby a přejdete na platební bránu Teya. Objednávku přijmeme až po ověření platby a potvrdíme e-mailem. Požadovaný termín ještě potvrdí obsluha."} else if shop.pickup.get() {"Odesláním vytvoříte objednávku s povinností platby při vyzvednutí. Přijetí vám potvrdíme e-mailem. Požadovaný termín odběru ještě potvrdí obsluha."} else {"Odesláním vytvoříte objednávku s povinností platby při doručení. Přijetí vám potvrdíme e-mailem. Požadovaný termín ještě potvrdí obsluha."}}</p>
-                        <CheckoutTerms shop/><button class="button primary full-width payment-submit" type="button" disabled=move ||shop.submitting.get() ||!shop.terms_accepted() ||!shop.can_fulfill() ||!shop.banquet_can_continue() ||shop.day.get().is_empty() ||shop.slot.get().is_empty() ||(shop.payment.get()=="card" && !shop.settings.get().online_payment_enabled) on:click=move |_|shop.submit()><Icon name="check"/>{move ||if shop.submitting.get() {"Odesíláme objednávku…".into()} else {format!("Objednat s povinností platby · {}",money(shop.total()))}}</button><button class="text-button checkout-back" type="button" disabled=move ||shop.submitting.get() on:click=move |_|shop.go(1)><Icon name="back"/>"Zpět k převzetí"</button>
-                    </section>
-                    <section data-checkout-step="confirmation" hidden=move ||shop.step.get()!=3 class="checkout-confirmation" aria-label="Potvrzení objednávky">
-                        {move ||shop.confirmation.get().map(|order|view! {<div class="confirmation-intro"><span class="confirmation-mark"><Icon name="check"/></span><p class="eyebrow">"DĚKUJEME ZA OBJEDNÁVKU"</p><h3>{if order.status=="expired" {"Lhůta pro zaplacení skončila."} else {"Dobrá pauza je na dohled."}}</h3><p>"Číslo objednávky "<strong>{order.number.clone()}</strong><br/>{match order.status.as_str() {"awaiting_payment"=>"Objednávku přijmeme po ověření platby.","cancelled"=>"Objednávka je zrušena. Podrobnosti najdete u platby.","expired"=>"Objednávka nebyla včas zaplacena a je uzavřena.",_=>"Přijetí vám potvrdíme e-mailem."}}</p></div><OrderSummary order/>})}
-                        <PaymentProgress shop/><p class="confirmation-note">{move ||shop.confirmation.get().map(|o|if o.status=="expired" {"Tato objednávka už nebude vyřízena. Pokud jste platbu odeslali, kontaktujte obsluhu s číslem objednávky."} else if o.status=="cancelled" {"Tato objednávka byla zrušena."} else if o.payment_method=="card" {if o.payment_status=="paid" {"Platba je ověřená. Požadovaný termín ještě potvrdíme."} else {"Objednávka je uložená a čeká na ověření platby. Nevytvářejte ji znovu."}} else if o.is_pickup() {"Platíte při vyzvednutí. Požadovaný termín odběru ještě potvrdíme."} else {"Platíte až při doručení. Požadovaný termín ještě potvrdíme."})}</p><Show when=move ||shop.user.get().is_none()><button class="button secondary full-width" on:click=move |_|shop.open_account()>"Přihlásit se a zobrazit objednávky"</button><p class="field-hint">"Objednávku už máte uloženou v účtu. Přihlaste se odkazem z e-mailu a uvidíte všechny nákupy na této adrese."</p></Show><button class="button primary full-width" on:click=move |_|{shop.confirmation.set(None);shop.go(0);close_dialog(shop.cart_dialog);}>"Zpátky na svačiny"<Icon/></button>
-                    </section>
-                </div>
-            </Show>
-        </dialog>
-    }
+            <dialog node_ref=shop.cart_dialog class="cart-dialog checkout-dialog" aria-labelledby="cart-title">
+                <div class="dialog-heading"><div><p class="eyebrow">"VAŠE DOBRÁ PAUZA"</p><h2 id="cart-title" node_ref=shop.cart_title tabindex="-1">{move ||match shop.step.get() {1=>if shop.pickup.get() {"Kdy si objednávku vyzvednete?"}else{"Kam to přivezeme?"},2=>"Už jen poslední krok.",3=>match shop.confirmation.get().map(|o|o.status).as_deref() {Some("awaiting_payment")=>"Čekáme na zaplacení.",Some("cancelled")=>"Objednávka byla zrušena.",Some("expired")=>"Platnost objednávky vypršela.",_=>"Objednávku jsme přijali."},_=>"Váš košík"}}</h2></div><button class="icon-button" aria-label="Zavřít košík" on:click=move |_|close_dialog(shop.cart_dialog)><Icon name="close"/></button></div>
+                <Show when={move ||shop.step.get()==3 ||catalog::quantity(&shop.cart.get())>0} fallback=move ||view! {<div class="empty-cart"><span class="empty-cart-icon"><Icon name="bag"/></span><h3>"Vaše pauza je zatím prázdná."</h3><p>"Přidejte si něco dobrého z naší nabídky."</p><Show when=move ||!shop.order_error.get().is_empty()><div class="api-message error" role="alert">{move ||shop.order_error.get()}</div></Show><button class="button primary" on:click=move |_|close_dialog(shop.cart_dialog)>"Jdu si vybrat"<Icon/></button></div>}>
+                    <CheckoutStepper shop/>
+                    <div class="checkout-body" node_ref=shop.cart_content>
+                        <BanquetMinimum shop/>
+                        <Show when=move ||!shop.notice.get().is_empty()><div class="api-message" role="status">{move ||shop.notice.get()}</div></Show>
+                        <Show when=move ||!shop.error.get().is_empty()><div class="api-message error" role="alert"><p>{move ||shop.error.get()}</p><button class="button secondary" on:click=move |_|shop.refresh()>"Obnovit nabídku"</button></div></Show>
+                        <section data-checkout-step="cart" hidden=move ||shop.step.get()!=0 aria-label="Obsah košíku">
+                            <Show when=move ||!shop.pickup.get() && shop.settings.get().free_delivery_from_cents.is_some()><div class="free-delivery"><Icon name="truck"/><p>{move ||{let limit=shop.settings.get().free_delivery_from_cents.unwrap_or(0);if shop.subtotal()>=limit {"Doručení máte od nás. Dobrou chuť!".into()} else {format!("Ještě {} a doručení máte zdarma.",money(limit.saturating_sub(shop.subtotal())))}}}</p><progress max=move ||shop.settings.get().free_delivery_from_cents.unwrap_or(1).max(1) value=move ||shop.subtotal() aria-label="Do dopravy zdarma"/></div></Show>
+                            <FulfillmentChoice shop prefix="cart"/><PickupDetails shop/><div class="cart-items"><For each={move ||shop.products.get().into_iter().filter(|p|shop.count(p.id)>0).collect::<Vec<_>>()} key=|p|(p.id,p.version,p.price_cents) children=move |p|view! {<article class="cart-item"><div class="cart-item-photo photo-frame" role="img" aria-label=p.name.clone()>{product_image(&p)}</div><div class="cart-item-info"><h3>{p.name.clone()}</h3>{p.banquet.then(||view!{<small class="banquet-product-label">"Banketní pečivo"</small>})}<VariantSelector id=p.id shop/><p>{p.weight}" · "{money(p.price_cents)}" / ks"</p><div class="cart-item-actions"><QuantityControl id=p.id shop/><button class="text-button" aria-label=format!("Odebrat celou položku: {}",p.name) disabled=move ||shop.submitting.get() on:click=move |_|shop.set_quantity(p.id,0)>"Odebrat"</button><strong>{move ||money(p.price_cents.saturating_mul(i64::from(shop.count(p.id))))}</strong></div></div></article>}/></div>
+                            <CartTotals shop/><button class="button primary full-width" disabled=move ||!shop.ready.get() ||!shop.banquet_can_continue() on:click=move |_|{if shop.banquet_can_continue(){shop.go(1);}}>{move ||if shop.pickup.get() {"Pokračovat k osobnímu odběru"}else{"Pokračovat k doručení"}}<Icon/></button><p class="checkout-reassurance"><Icon name="check"/>"Bez přihlašování. Za pár chvil hotovo."</p><CartSuggestions shop/>
+                        </section>
+                        <section data-checkout-step="delivery" hidden=move ||shop.step.get()!=1 aria-label="Údaje pro převzetí">
+                            <div class="checkout-guest"><span class="checkout-guest-icon"><Icon name="person"/></span><div><strong>{move ||if shop.user.get().is_some() {"Jste přihlášeni"} else {"Nakoupíte i bez přihlášení"}}</strong><span>"Objednávky ukládáme k zadanému e-mailu. První objednávkou vám automaticky vytvoříme účet bez hesla."</span></div></div>
+                            <Show when=move ||shop.user.get().is_none()><button class="text-button optional-login" type="button" on:click=move |_|shop.open_account()>"Mám účet, přihlásit se"</button></Show>
+                            <form class="checkout-form" on:submit=move |ev|{ev.prevent_default();if shop.check_delivery_date() && shop.can_fulfill() && shop.banquet_can_continue() {shop.go(2);}}>
+    <fieldset class="checkout-fieldset"><legend>"Kontaktní údaje"</legend>
+                                    <label class="form-field">"Jméno příjemce"<input name="name" autocomplete="name" required pattern=r".*\S.*" maxlength="200" prop:value=move ||d.name.get() on:input=move |ev|d.name.set(event_target_value(&ev))/></label>
+                                    <label class="form-field">{move ||if shop.pickup.get() {"Kontaktní telefon"}else{"Telefon pro kurýra"}}<input type="tel" name="tel" autocomplete="tel" required pattern=r".*[0-9].*" title="Zadejte telefonní číslo" maxlength="40" prop:value=move ||d.phone.get() on:input=move |ev|d.phone.set(event_target_value(&ev))/></label>
+                                    <label class="form-field">"E-mail"<input type="email" name="email" autocomplete="email" required maxlength="254" prop:value=move ||d.email.get() on:input=move |ev|d.email.set(event_target_value(&ev))/></label></fieldset>
+                                                            <FulfillmentChoice shop prefix="checkout"/><PickupDetails shop/><Show when=move ||!shop.order_error.get().is_empty()><p class="api-message error" role="alert">{move ||shop.order_error.get()}</p></Show><Show when=move ||!shop.pickup.get()><fieldset class="checkout-fieldset"><legend>"Doručovací adresa"</legend><crate::address::StreetAddress street=d.street city=d.city postal=d.postal/><div class="form-row address-row"><label class="form-field">"Město"<input name="city" autocomplete="address-level2" pattern=r".*\S.*" required maxlength="100" prop:value=move ||d.city.get() on:input=move |ev|d.city.set(event_target_value(&ev))/></label><label class="form-field">"PSČ"<input name="postal-code" aria-describedby="checkout-postal-status" autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{5}" title="Zadejte pět číslic, například 110 00" required prop:value=move ||d.postal.get() on:input=move |ev|update_postal_input(&ev,d.postal)/></label></div><PostalAvailability shop id="checkout-postal-status"/></fieldset></Show>
+                                <fieldset class="checkout-fieldset"><legend>"Kdy se vám to hodí?"</legend><DeliveryFields shop prefix="checkout"/></fieldset>
+                                <details class="checkout-optional"><summary>"Firma a poznámka (nepovinné)"</summary><fieldset class="checkout-fieldset"><legend>"Doplňující údaje"</legend><label class="form-field">{move ||if shop.pickup.get() {"Poznámka k odběru (nepovinné)"}else{"Pokyny pro doručení (nepovinné)"}}<textarea name="notes" rows="3" maxlength="2000" prop:value=move ||d.notes.get() on:input=move |ev|d.notes.set(event_target_value(&ev))></textarea></label><label class="form-field">"Firma (nepovinné)"<input name="organization" autocomplete="organization" maxlength="200" prop:value=move ||d.organization.get() on:input=move |ev|d.organization.set(event_target_value(&ev))/></label></fieldset></details>
+                                <CheckoutBilling shop/>
+                                <Show when=move ||!shop.pickup.get() && !shop.can_fulfill()><p class="field-hint" role="status">"Pro pokračování ověřte PSČ v doručovací adrese."</p></Show><div class="checkout-next-total"><span>{move ||if shop.pickup.get() {"Celkem při osobním odběru"} else {"Celkem včetně doručení"}}</span><strong>{move ||money(shop.total())}</strong></div><button class="button primary full-width" type="submit" disabled=move ||!shop.can_fulfill() ||!shop.banquet_can_continue() ||shop.day.get().is_empty() ||shop.slot.get().is_empty()>"Zkontrolovat objednávku"<Icon/></button><button class="text-button checkout-back" type="button" on:click=move |_|shop.go(0)><Icon name="back"/>"Zpět do košíku"</button>
+                            </form>
+                        </section>
+                        <section data-checkout-step="payment" hidden=move ||shop.step.get()!=2 aria-label="Platba a kontrola objednávky">
+                            <div class="checkout-review"><div class="checkout-section-heading"><h3>"Vaše dobrá pauza"</h3><button class="text-button" disabled=move ||shop.submitting.get() type="button" on:click=move |_|shop.go(1)>"Upravit převzetí"</button></div><CheckoutAddress shop/><Show when=move ||!shop.pickup.get()><PostalAvailability shop id="review-postal-status"/></Show><CheckoutItems shop/><Show when=move ||d.billing_enabled.get()><p class="field-hint">{move ||format!("Fakturační údaje: {}, {}, IČO {}",d.billing_name.get(),d.billing_address.get(),d.billing_company_id.get())}</p></Show></div>
+                            <fieldset class="payment-options" disabled=move ||shop.submitting.get()><legend>"Jak zaplatíte?"</legend><Show when=move ||shop.settings.get().online_payment_enabled><label class="payment-option" class:selected=move ||shop.payment.get()=="card"><input type="radio" name="payment-method" value="card" prop:checked=move ||shop.payment.get()=="card" on:change=move |_|shop.payment.set("card".into())/><Icon name="card"/><span><strong>"Online kartou"</strong><small>"Bezpečně na platební bráně Teya"</small></span></label></Show><label class="payment-option" class:selected=move ||shop.payment.get()=="card_on_delivery"><input type="radio" name="payment-method" value="card_on_delivery" prop:checked=move ||shop.payment.get()=="card_on_delivery" on:change=move |_|shop.payment.set("card_on_delivery".into())/><Icon name="card"/><span><strong>{move ||if shop.pickup.get() {"Kartou při vyzvednutí"}else{"Kartou při doručení"}}</strong><small>"Přiložíte kartu nebo telefon k terminálu"</small></span></label><label class="payment-option" class:selected=move ||shop.payment.get()=="cash_on_delivery"><input type="radio" name="payment-method" value="cash_on_delivery" prop:checked=move ||shop.payment.get()=="cash_on_delivery" on:change=move |_|shop.payment.set("cash_on_delivery".into())/><Icon name="wallet"/><span><strong>{move ||if shop.pickup.get() {"Hotově při vyzvednutí"}else{"Hotově při doručení"}}</strong><small>{move ||if shop.pickup.get() {"Zaplatíte obsluze při vyzvednutí"}else{"Zaplatíte kurýrovi při převzetí"}}</small></span></label></fieldset>
+                            <CartTotals shop/>
+                            <Show when=move ||!shop.order_error.get().is_empty()><div class="api-message error" role="alert">{move ||shop.order_error.get()}</div></Show>
+                            <p class="field-hint checkout-order-info">{move ||if shop.payment.get()=="card" {"Odesláním vytvoříte objednávku s povinností platby a přejdete na platební bránu Teya. Objednávku přijmeme až po ověření platby a potvrdíme e-mailem. Požadovaný termín ještě potvrdí obsluha."} else if shop.pickup.get() {"Odesláním vytvoříte objednávku s povinností platby při vyzvednutí. Přijetí vám potvrdíme e-mailem. Požadovaný termín odběru ještě potvrdí obsluha."} else {"Odesláním vytvoříte objednávku s povinností platby při doručení. Přijetí vám potvrdíme e-mailem. Požadovaný termín ještě potvrdí obsluha."}}</p>
+                            <CheckoutTerms shop/><button class="button primary full-width payment-submit" type="button" disabled=move ||shop.submitting.get() ||!shop.terms_accepted() ||!shop.can_fulfill() ||!shop.banquet_can_continue() ||shop.day.get().is_empty() ||shop.slot.get().is_empty() ||(shop.payment.get()=="card" && !shop.settings.get().online_payment_enabled) on:click=move |_|shop.submit()><Icon name="check"/>{move ||if shop.submitting.get() {"Odesíláme objednávku…".into()} else {format!("Objednat s povinností platby · {}",money(shop.total()))}}</button><button class="text-button checkout-back" type="button" disabled=move ||shop.submitting.get() on:click=move |_|shop.go(1)><Icon name="back"/>"Zpět k převzetí"</button>
+                        </section>
+                        <section data-checkout-step="confirmation" hidden=move ||shop.step.get()!=3 class="checkout-confirmation" aria-label="Potvrzení objednávky">
+                            {move ||shop.confirmation.get().map(|order|view! {<div class="confirmation-intro"><span class="confirmation-mark"><Icon name="check"/></span><p class="eyebrow">"DĚKUJEME ZA OBJEDNÁVKU"</p><h3>{if order.status=="expired" {"Lhůta pro zaplacení skončila."} else {"Dobrá pauza je na dohled."}}</h3><p>"Číslo objednávky "<strong>{order.number.clone()}</strong><br/>{match order.status.as_str() {"awaiting_payment"=>"Objednávku přijmeme po ověření platby.","cancelled"=>"Objednávka je zrušena. Podrobnosti najdete u platby.","expired"=>"Objednávka nebyla včas zaplacena a je uzavřena.",_=>"Přijetí vám potvrdíme e-mailem."}}</p></div><OrderSummary order/>})}
+                            <PaymentProgress shop/><p class="confirmation-note">{move ||shop.confirmation.get().map(|o|if o.status=="expired" {"Tato objednávka už nebude vyřízena. Pokud jste platbu odeslali, kontaktujte obsluhu s číslem objednávky."} else if o.status=="cancelled" {"Tato objednávka byla zrušena."} else if o.payment_method=="card" {if o.payment_status=="paid" {"Platba je ověřená. Požadovaný termín ještě potvrdíme."} else {"Objednávka je uložená a čeká na ověření platby. Nevytvářejte ji znovu."}} else if o.is_pickup() {"Platíte při vyzvednutí. Požadovaný termín odběru ještě potvrdíme."} else {"Platíte až při doručení. Požadovaný termín ještě potvrdíme."})}</p><Show when=move ||shop.user.get().is_none()><button class="button secondary full-width" on:click=move |_|shop.open_account()>"Přihlásit se a zobrazit objednávky"</button><p class="field-hint">"Objednávku už máte uloženou v účtu. Přihlaste se odkazem z e-mailu a uvidíte všechny nákupy na této adrese."</p></Show><button class="button primary full-width" on:click=move |_|{shop.confirmation.set(None);shop.go(0);close_dialog(shop.cart_dialog);}>"Zpátky na svačiny"<Icon/></button>
+                        </section>
+                    </div>
+                </Show>
+            </dialog>
+        }
 }
 
 #[component]

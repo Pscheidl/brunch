@@ -4,7 +4,7 @@ Obchod s rozvozem svačin. Frontend používá Rust, Leptos CSR a Trunk. Backend
 
 ## Objednávka a účet
 
-- Dynamický katalog, kategorie, složení a alergeny, dostupné množství a košík zachovaný po obnovení stránky.
+- Nabídka hned na úvodní stránce, kompaktní produktové karty, kategorie, hledání a oblíbené položky. Detail zobrazuje varianty a alergeny, celé složení a delší popis jsou rozbalitelné. Košík zůstává zachovaný po obnovení stránky.
 - Nabídka zboží a přidávání do košíku jsou dostupné i bez PSČ. Povolené PSČ je nutné až pro dokončení objednávky.
 - Nákup bez přihlášení a bez samostatného registračního formuláře. Povinné jsou jméno příjemce, telefon, e-mail a doručovací adresa. Návrhy adres z RÚIAN doplní ulici, město a PSČ. Všechna pole lze vyplnit i ručně. Firma a pokyny pro kurýra jsou volitelné.
 - Kalendář umožňuje vybrat kterýkoli pracovní den od nejbližšího následujícího pracovního dne podle pražského času. Víkendy a české svátky jsou uzavřené. V administraci lze nastavit výchozí časová okna rozvozu a přepsat je u jednotlivých PSČ.
@@ -22,7 +22,7 @@ Na `/admin/` se správce přihlásí e-mailem a heslem. Účty a oprávnění js
 Sekce **Administrátoři** umožňuje přidat správce podle e-mailu a hesla, nastavit nové heslo a odebrat oprávnění. Posledního správce nelze odebrat ani při souběžných požadavcích. Změna hesla nebo odebrání oprávnění okamžitě ukončí jeho relace. Zákaznický účet a objednávky se nemažou. Novému správci předejte přístupové údaje bezpečně, aplikace hesla neposílá e-mailem.
 
 - **Zboží a ceny** umožňuje správu nabídky, skladu, složení, alergenů i archivaci. Minimální odběr je 0 až 99 kusů. Při hodnotě 0 přidá zákazník první kus, při vyšším minimu rovnou nastavené množství. Prázdná hodnota skladu znamená neomezenou dostupnost.
-- Produktové i hlavní fotografie lze nahrát ve formátu JPEG, PNG nebo WebP do 80 MiB. Server upraví orientaci a při zachování poměru stran zmenší snímek na nejvýše 1 440 px na delší straně. Neprůhledné fotografie uloží jako JPEG v kvalitě 88, průhledné jako PNG. Změny cen mají historii. Starší objednávky si uchovají původní název, cenu a dopravu.
+- Produktové fotografie lze nahrát ve formátu JPEG, PNG nebo WebP do 80 MiB. Server upraví orientaci a při zachování poměru stran zmenší snímek na nejvýše 1 440 px na delší straně. Neprůhledné fotografie uloží jako JPEG v kvalitě 88, průhledné jako PNG. Změny cen mají historii. Starší objednávky si uchovají původní název, cenu a dopravu.
 - V sekci **Kategorie** lze založit nebo přejmenovat kategorii i odstranit kategorii se zbožím. Přejmenování se promítne do přiřazených položek. Po odstranění zůstanou všechny položky v katalogu bez kategorie.
 - V sekci **Objednávky** lze vyhledávat a filtrovat, zobrazit kontakt a doručení, evidovat úhradu a měnit stav. Zaškrtnutím více objednávek ve stejném stavu je přesunete společně. Při hromadném dokončení dobírek potvrďte převzetí plateb. Pokud některou z vybraných objednávek mezitím někdo změnil, obnovte výběr.
 - Před vystavením první faktury vyplňte sekci **Fakturační údaje**. V detailu objednávky doplňte odběratele, datum plnění a splatnost. Plátce DPH zadá sazbu u každé položky a účtované dopravy. Vystavenou fakturu s vlastním číslem můžete kdykoli znovu otevřít, vytisknout nebo uložit jako PDF přes tiskový dialog.
@@ -72,7 +72,7 @@ Skripty hledají Trunk v `PATH`, `target/tools/trunk/trunk` nebo v sousedním `o
 
 ## Dohledatelnost ve vyhledávačích
 
-Úvodní stránka a veřejné detaily `/?product=ID` vracejí aktuální nabídku přímo v HTML, včetně názvů, cen, popisů a odkazů. Detail obsahuje také složení a alergeny. Interaktivní obchod tento obsah nahradí až po načtení dat. Při vypnutém JavaScriptu nebo chybě aplikace zůstává nabídka čitelná, objednání vyžaduje JavaScript.
+Úvodní stránka a veřejné detaily `/?product=ID` vracejí aktuální nabídku přímo v HTML, včetně názvů, cen a odkazů. Detail obsahuje celý popis, složení a alergeny. Interaktivní obchod tento obsah nahradí až po načtení dat. Při vypnutém JavaScriptu nebo chybě aplikace zůstává nabídka čitelná, objednání vyžaduje JavaScript.
 
 `/sitemap.xml` se generuje z aktivních produktů v databázi a `/robots.txt` na ni odkazuje. Kanonické adresy vycházejí z `PUBLIC_URL`, nikoli z hlavičky návštěvníka. Neexistující, archivované a neplatné produktové odkazy vracejí 404. Administrace, zákaznický účet, společný košík a technický `/index.html` mají `noindex`. Samotné zpřístupnění obsahu nezaručuje indexaci. Stav konkrétní adresy lze ověřit v Google Search Console, kde lze také odeslat sitemapu.
 

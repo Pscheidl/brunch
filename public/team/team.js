@@ -165,7 +165,7 @@ function selectionForm(initial, save, cancel) {
   const selected = new Map((initial?.items || []).map(item => [item.product_id, { ...item }]))
   const total = node('span', { class: 'total' })
   const updateTotal = () => { total.textContent = `Vaše svačiny: ${money([...selected.values()].reduce((sum, item) => sum + (products.find(p => p.id === item.product_id)?.price_cents || 0) * item.quantity, 0))}` }
-  form.append(field('Vaše jméno pro organizátora', name), node('p', { class: 'muted' }, 'Počet 0 znamená, že položku nechcete. Minimální odběr se počítá za celý tým.'), node('div', { class: 'products' }))
+  form.append(field('Vaše jméno pro organizátora', name), node('p', { class: 'muted' }, 'Zadejte počet kusů. Minimální odběr se počítá za celý tým.'), node('div', { class: 'products' }))
   if (products.some(product => product.banquet)) form.insertBefore(notice(`Banketní pečivo má společný minimální odběr ${banquetMinimum} ks za celý tým. Druhy lze kombinovat. Svůj díl můžete uložit i v menším množství.`), form.querySelector('.products'))
   const grid = form.querySelector('.products')
   const available = [...products]
@@ -190,8 +190,12 @@ function selectionForm(initial, save, cancel) {
     input.addEventListener('input', change)
     variant?.addEventListener('change', change)
     const availability = product.stock == null && product.banquet ? 'Množství bez omezení' : product.stock == null ? `max. ${max} ks v objednávce` : `${max} ks dostupných`
-    const info = node('div', {}, node('h3', {}, product.name), product.banquet ? node('small', { class: 'banquet-label' }, 'Banketní pečivo · ') : null, node('span', {}, `${money(product.price_cents)} / ks`), node('small', {}, ` · ${availability}${product.minimum_quantity > 1 ? ` · minimum za tým ${product.minimum_quantity} ks` : ''}`), field('Počet kusů', input), variant ? field('Varianta', variant) : null)
-    grid.append(node('div', { class: 'product' }, product.image ? node('img', { src: product.image.startsWith('/') ? product.image : `/${product.image}`, alt: '', loading: 'lazy', width: 80, height: 80 }) : node('span'), info))
+    const info = node('div', { class: 'product-info' }, node('h3', {}, product.name),
+      node('div', { class: 'product-pricing' }, node('span', { class: 'product-price' }, `${money(product.price_cents)} / ks`), product.banquet ? node('small', { class: 'banquet-label' }, 'Banketní pečivo') : null),
+      node('small', { class: 'product-availability' }, ` · ${availability}${product.minimum_quantity > 1 ? ` · minimum za tým ${product.minimum_quantity} ks` : ''}`),
+      field('Počet kusů', input), variant ? field('Varianta', variant) : null,
+      product.active === false ? null : node('a', { class: 'product-detail', href: `/?product=${product.id}`, target: '_blank', rel: 'noopener', 'aria-label': `Detail a alergeny: ${product.name} (nová karta)` }, 'Detail a alergeny'))
+    grid.append(node('div', { class: product.image ? 'product' : 'product no-photo' }, product.image ? node('img', { src: product.image.startsWith('/') ? product.image : `/${product.image}`, alt: '', loading: 'lazy', width: 80, height: 80 }) : node('span'), info))
   }
   updateTotal()
   const submit = node('button', { type: 'submit' }, 'Uložit výběr')
@@ -222,14 +226,19 @@ function editEntry(card, team, entry) {
 async function contributor() {
   const token = ownToken()
   const team = await api(`/api/team-joins/${encodeURIComponent(invite)}`, 'GET', undefined, token ? { 'x-team-contribution': token } : {})
-  content.replaceChildren(node('h1', {}, team.name), node('p', {}, `Vyberte si do ${date(team.deadline)} českého času. Objednávku odešle a zaplatí organizátor.`), notice(`Počet uložených výběrů: ${team.contributor_count}. Vaše jméno a položky vidí organizátor. Kontaktní údaje zadá organizátor až při objednávání.`))
+  content.replaceChildren(node('h1', {}, team.name),
+    node('p', { class: 'team-deadline' }, 'Vyberte si do ', node('strong', {}, `${date(team.deadline)} českého času.`)),
+    node('p', { class: 'muted' }, `Uložené výběry: ${team.contributor_count}. Objednávku odešle a zaplatí organizátor.`))
   if (!team.accepting) {
     if (team.ordered) content.append(notice('Organizátor už společnou objednávku odeslal.'))
     content.append(notice('Výběr je uzavřený. Případnou změnu domluvte přímo s organizátorem.'))
     if (team.own) content.append(node('h2', {}, `Váš uložený výběr: ${team.own.name}`), node('ul', {}, team.own.items.map(item => node('li', {}, `${item.quantity}× ${products.find(p => p.id === item.product_id)?.name || 'Položka již není v nabídce'}${item.variant ? ` (${item.variant})` : ''}`))))
     return
   }
-  content.append(notice('Tento výběr ještě není objednávka. Zboží není rezervované. Pro pozdější úpravu použijte stejný prohlížeč.'))
+  content.append(node('details', { class: 'team-help' }, node('summary', {}, 'Jak společný košík funguje'),
+    node('p', {}, 'Vaše jméno a položky vidí organizátor. Kontaktní údaje zadá organizátor až při objednávání.'),
+    node('p', {}, 'Tento výběr ještě není objednávka. Zboží není rezervované. Pro pozdější úpravu použijte stejný prohlížeč.'),
+    node('p', {}, 'Počet 0 znamená, že položku nechcete. Svůj výběr můžete upravovat do uzávěrky.')))
   const form = selectionForm(team.own, async input => {
     const editToken = ownToken() || freshToken()
     contributionSecret = editToken
