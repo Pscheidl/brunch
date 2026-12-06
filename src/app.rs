@@ -1522,12 +1522,16 @@ fn ProductDialog(shop: Shop) -> impl IntoView {
                         <div class="detail-visual"><div class="detail-photo photo-frame" role="img" aria-label=p.name.clone()>{product_image(&p)}</div><p class="detail-provenance">"Z pekárny Mysterium Gaudi"</p></div>
                         <div class="detail-content">
                             <div class="product-meta">{(!p.category.is_empty()).then(||view!{<span>{p.category}</span>})}<span>{p.weight}</span>{(!p.tag.trim().is_empty()).then(||view!{<span>{p.tag}</span>})}</div>
-                            <h2 id="product-title">{p.name}</h2><p class="detail-summary">{summary}</p>
+                            <h2 id="product-title">{p.name}</h2>
+                            {if long_description {
+                                view!{<details class="detail-description" open><summary>"Více o produktu"</summary><CatalogDescription text=p.description/></details>}.into_any()
+                            } else {
+                                view!{<p class="detail-summary">{summary}</p>}.into_any()
+                            }}
                             <div class="detail-purchase"><VariantSelector id=p.id shop/><div class="product-bottom"><div><strong class="product-price">{money(p.price_cents)}<small class="product-unit">" / ks"</small></strong>{(p.minimum_quantity>1).then(||view!{<p class="detail-minimum">{format!("Minimální odběr {} ks · {}",p.minimum_quantity,money(p.price_cents.saturating_mul(i64::from(p.minimum_quantity))))}</p>})}</div><QuantityControl id=p.id shop/></div></div>
                             {p.banquet.then(||view!{<p class="banquet-product-hint">{move ||format!("Banketní pečivo celkem od {} ks. Různé druhy lze kombinovat.",shop.settings.get().banquet_minimum_quantity)}</p>})}
                             <section class="detail-allergens" aria-label="Alergeny"><h3>"Alergeny"</h3><p>{catalog::allergen_label(&p.allergens)}</p></section>
                             <details class="detail-ingredients"><summary>"Úplné složení"</summary><p>{if p.ingredients.trim().is_empty(){"Složení zatím nebylo doplněno. Před objednáním si je prosím ověřte u obsluhy.".into()}else{p.ingredients}}</p></details>
-                            {long_description.then(||view!{<details class="detail-description"><summary>"Více o produktu"</summary><CatalogDescription text=p.description/></details>})}
                             <a class="text-button product-permalink" href=format!("/?product={}",p.id)>"Odkaz na tuto svačinu"</a>
                         </div>
                     </div>
