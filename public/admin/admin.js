@@ -186,15 +186,16 @@ async function logout() {
 async function renderPage() {
   if (!state.user?.is_admin) return
   const requested = location.hash.slice(1)
-  state.page = routes.some(([key]) => key === requested) ? requested : 'orders'
+  const orderView = requested === 'products/order'
+  state.page = orderView ? 'products' : routes.some(([key]) => key === requested) ? requested : 'orders'
   const generation = ++state.generation
   for (const link of nav.querySelectorAll('a')) {
-    if (link.dataset.route === state.page) link.setAttribute('aria-current', 'page')
+    if (link.dataset.route === state.page) link.setAttribute('aria-current', orderView ? 'location' : 'page')
     else link.removeAttribute('aria-current')
   }
   content.replaceChildren(el('p', { class: 'loading', role: 'status' }, 'Načítám data…'))
   try {
-    const page = await ({ orders: ordersPage, 'customer-requests': customerRequestsPage, products: productsPage, categories: categoriesPage, customers: customersPage, 'delivery-areas': deliveryAreasPage, settings: settingsPage, 'site-settings': siteSettingsPage, 'invoice-settings': invoiceSettingsPage, terms: termsPage, administrators: administratorsPage, mail: mailPage })[state.page]()
+    const page = await ({ orders: ordersPage, 'customer-requests': customerRequestsPage, products: orderView ? productOrderPage : productsPage, categories: categoriesPage, customers: customersPage, 'delivery-areas': deliveryAreasPage, settings: settingsPage, 'site-settings': siteSettingsPage, 'invoice-settings': invoiceSettingsPage, terms: termsPage, administrators: administratorsPage, mail: mailPage })[state.page]()
     if (generation === state.generation) content.replaceChildren(...page)
   } catch (error) {
     if (generation !== state.generation) return
@@ -382,7 +383,7 @@ function productWarnings(product) {
   return warnings
 }
 async function productsPage() {
-  const [products, categories] = await Promise.all([api('/api/admin/products'), api('/api/admin/categories')])
+  const [products, categories] = await Promise.all([loadAdminProducts(), api('/api/admin/categories')])
   const results = el('div', { class: 'product-results' })
   const count = el('p', { class: 'hint product-result-count', role: 'status', 'aria-live': 'polite' })
   const search = field('Vyhledat zboží', 'product-search', state.productQuery, { type: 'search', placeholder: 'Název, kategorie, popis nebo banketní pečivo', autocomplete: 'off' })
@@ -410,7 +411,7 @@ async function productsPage() {
   }
   search.querySelector('input').addEventListener('input', event => { state.productQuery = event.target.value; updateResults() })
   updateResults()
-  return [header('Zboží a ceny', 'Sortiment, dostupnost a přehled každé změny ceny.', button('+ Přidat zboží', () => productDialog(null, categories), 'primary')), el('div', { class: 'filters product-filters' }, search, clear, button('Obnovit', renderPage, 'small')), count, results, el('p', { class: 'section-note' }, 'Archivované zboží se nezobrazuje v obchodě. Objednávky uchovávají původní názvy a ceny.')]
+  return [header('Zboží a ceny', 'Sortiment, dostupnost a přehled každé změny ceny.', button('+ Přidat zboží', () => productDialog(null, categories), 'primary')), el('div', { class: 'filters product-filters' }, search, clear, el('a', { class: 'button small', href: '#products/order' }, 'Pořadí zboží'), button('Obnovit', renderPage, 'small')), count, results, el('p', { class: 'section-note' }, 'Archivované zboží se nezobrazuje v obchodě. Objednávky uchovávají původní názvy a ceny.')]
 }
 function productDialog(product, categories) {
   const body = openDialog(product ? 'Upravit zboží' : 'Přidat zboží')

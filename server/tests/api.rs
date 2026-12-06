@@ -8,6 +8,9 @@ use std::{str::FromStr, sync::Arc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+#[path = "api/catalog_order.rs"]
+mod catalog_order;
+
 struct TestApp {
     url: String,
     pool: PgPool,
@@ -1016,6 +1019,7 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         INSERT INTO products(name,category,price_cents,image,stock) VALUES
             ('Původní zboží','Pečivo',10450,'/api/images/00000000-0000-0000-0000-000000000002',31),
             ('Další pečivo','Pečivo',9990,'',NULL),('Bez kategorie','',5500,'',NULL);
+        UPDATE products SET active=false WHERE id=2;
         INSERT INTO product_prices(product_id,price_cents) VALUES (1,10450),(2,9990),(3,5500);
         INSERT INTO shop_settings(id,delivery_fee_cents,order_email) VALUES (1,2600,'staff@example.test');
         INSERT INTO delivery_areas(postal_code,label) VALUES ('11000','Praha');
@@ -1067,6 +1071,12 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         .fetch_all(&pool)
         .await
         .unwrap();
+    let positions: Vec<(i64, Option<i64>)> =
+        sqlx::query_as("SELECT id,position FROM catalog_products ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(positions, [(1, Some(0)), (2, None), (3, Some(1))]);
     assert_eq!(
         galleries,
         [

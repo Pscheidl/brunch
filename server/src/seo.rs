@@ -152,7 +152,7 @@ async fn storefront(State(state): State<AppState>, RawQuery(query): RawQuery) ->
 }
 
 async fn render(state: &AppState, id: Option<i64>) -> ApiResult<Option<String>> {
-    let products: Vec<Product> = sqlx::query_as("SELECT id,name,description,category,weight,price_cents,ingredients,allergens,images,stock,minimum_quantity,banquet,variants FROM products WHERE active ORDER BY id")
+    let products: Vec<Product> = sqlx::query_as("SELECT id,name,description,category,weight,price_cents,ingredients,allergens,images,stock,minimum_quantity,banquet,variants FROM catalog_products WHERE active ORDER BY position")
         .fetch_all(&state.pool).await?;
     let selected = id.and_then(|id| products.iter().find(|p| p.id == id));
     if id.is_some() && selected.is_none() {

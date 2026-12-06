@@ -202,8 +202,15 @@ async fn detail(
     let mut conn = state.pool.acquire().await?;
     let team = owner_team(&mut conn, id, user.id, false).await?;
     let entries = contributions(&mut conn, id).await?;
-    let selected_products: Vec<super::Product> = sqlx::query_as("SELECT p.* FROM products p WHERE p.id IN (SELECT (item->>'product_id')::bigint FROM team_contributions c, jsonb_array_elements(c.items) item WHERE c.team_id=$1)")
-        .bind(id).fetch_all(&mut *conn).await?;
+    let selected_products: Vec<super::Product> = sqlx::query_as(
+        "SELECT p.* FROM catalog_products p
+        WHERE p.id IN (SELECT (item->>'product_id')::bigint FROM team_contributions c,
+                       jsonb_array_elements(c.items) item WHERE c.team_id=$1)
+        ORDER BY p.position NULLS LAST, p.id",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
     Ok(Json(
         json!({"team":team,"contributions":entries,"products":selected_products}),
     ))

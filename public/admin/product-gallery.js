@@ -16,7 +16,7 @@ function productGallery(product, submit) {
     el('p', { class: 'hint', id: 'gallery-upload-hint' }, 'Můžete vybrat více souborů najednou. ', imageUploadHint),
     el('p', { class: 'hint' }, 'První fotografie se zobrazí v nabídce. Pořadí změňte přetažením nebo šipkami.'),
     emptyList, list, status, errors, coverOptions)
-  let dragged = null
+  enableReordering(list, () => !editor.disabled && photos.length > 1, move)
 
   function move(from, to, focusAction) {
     if (editor.disabled || from === to || to < 0 || to >= photos.length) return
@@ -48,100 +48,13 @@ function productGallery(product, submit) {
       focus.focus()
       status.textContent = 'Fotografie odebrána.'
     }, 'small danger')
-    const handle = el('span', { class: 'gallery-drag-handle', 'aria-hidden': 'true' },
+    const handle = el('span', { class: 'gallery-drag-handle', 'data-drag-handle': true, 'aria-hidden': 'true' },
       el('img', { src: photo.url.startsWith('/') ? photo.url : '/' + photo.url, alt: '', draggable: 'false' }))
-    const row = el('li', { draggable: 'true' }, handle,
+    return el('li', { draggable: 'true' }, handle,
       el('div', {}, el('strong', {}, index === 0 ? 'Hlavní fotografie' : `Fotografie ${index + 1}`),
         photo.name ? el('small', {}, photo.name) : null),
       el('div', { class: 'gallery-actions' }, earlier, later, remove))
-    row.addEventListener('dragstart', event => {
-      if (editor.disabled) { event.preventDefault(); return }
-      dragged = index
-      event.dataTransfer.effectAllowed = 'move'
-      event.dataTransfer.setData('text/plain', String(index + 1))
-    })
-    row.addEventListener('dragover', event => {
-      if (editor.disabled || dragged === null || dragged === index) return
-      event.preventDefault()
-      event.dataTransfer.dropEffect = 'move'
-      row.classList.add('drop-target')
-    })
-    row.addEventListener('dragleave', event => {
-      if (!row.contains(event.relatedTarget)) row.classList.remove('drop-target')
-    })
-    row.addEventListener('drop', event => {
-      event.preventDefault()
-      if (dragged !== null) move(dragged, index)
-      dragged = null
-    })
-    row.addEventListener('dragend', () => {
-      dragged = null
-      list.querySelector('.drop-target')?.classList.remove('drop-target')
-    })
-    return row
   }
-  // Touch and pen use the thumbnail as a handle so the rest of the dialog can scroll.
-  let touch = null
-  let scrollFrame = 0
-  function touchTarget() {
-    const row = document.elementFromPoint(touch.x, touch.y)?.closest('li')
-    return row?.parentElement === list ? row : null
-  }
-  function markTouchTarget() {
-    const target = touchTarget()
-    list.querySelector('.drop-target')?.classList.remove('drop-target')
-    if (target && target !== touch.source) target.classList.add('drop-target')
-  }
-  function scrollAtEdge() {
-    cancelAnimationFrame(scrollFrame)
-    if (!touch || !dialog.open || !list.isConnected) return
-    const bounds = dialog.getBoundingClientRect()
-    const heading = dialog.querySelector('.dialog-head').getBoundingClientRect()
-    const edge = 40
-    const distance = touch.y < heading.bottom + edge ? touch.y - heading.bottom - edge
-      : Math.max(0, touch.y - bounds.bottom + edge)
-    if (!distance) return
-    const previous = dialog.scrollTop
-    dialog.scrollTop += Math.sign(distance) * Math.min(12, Math.ceil(Math.abs(distance) / 3))
-    if (dialog.scrollTop !== previous) {
-      markTouchTarget()
-      scrollFrame = requestAnimationFrame(scrollAtEdge)
-    }
-  }
-  list.addEventListener('pointerdown', event => {
-    const handle = event.target.closest('.gallery-drag-handle')
-    if (event.pointerType === 'mouse' || !event.isPrimary || !handle || editor.disabled || photos.length < 2) return
-    event.preventDefault()
-    const source = handle.closest('li')
-    source.draggable = false
-    source.classList.add('dragging')
-    touch = { id: event.pointerId, source, x: event.clientX, y: event.clientY }
-    list.setPointerCapture(event.pointerId)
-  })
-  list.addEventListener('pointermove', event => {
-    if (touch?.id !== event.pointerId) return
-    touch.x = event.clientX
-    touch.y = event.clientY
-    markTouchTarget()
-    scrollAtEdge()
-  })
-  function endTouch(event) {
-    if (touch?.id !== event.pointerId) return
-    const rows = Array.from(list.children)
-    const from = rows.indexOf(touch.source)
-    touch.x = event.clientX
-    touch.y = event.clientY
-    const to = event.type === 'pointerup' ? rows.indexOf(touchTarget()) : -1
-    touch.source.draggable = true
-    touch.source.classList.remove('dragging')
-    touch = null
-    cancelAnimationFrame(scrollFrame)
-    list.querySelector('.drop-target')?.classList.remove('drop-target')
-    if (from >= 0 && to >= 0) move(from, to)
-  }
-  list.addEventListener('pointerup', endTouch)
-  list.addEventListener('pointercancel', endTouch)
-  list.addEventListener('lostpointercapture', endTouch)
   function render() {
     list.replaceChildren(...photos.map(photoRow))
     emptyList.hidden = photos.length > 0

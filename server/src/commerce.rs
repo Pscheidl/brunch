@@ -10,7 +10,7 @@ mod terms;
 use crate::{ApiError, ApiResult, AppState, auth, client_ip, mail};
 use axum::{
     Extension, Json, Router,
-    extract::{ConnectInfo, Path, Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post, put},
 };
@@ -55,6 +55,10 @@ pub fn routes() -> Router<AppState> {
             "/api/admin/products",
             get(admin_products).post(create_product),
         )
+        .route(
+            "/api/admin/products/order",
+            put(reorder_products).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
         .route("/api/admin/products/{id}", put(update_product))
         .route("/api/admin/products/{id}/prices", get(price_history))
         .route("/api/admin/orders", get(admin_orders))
@@ -89,6 +93,8 @@ struct Product {
     image: String,
     images: Vec<String>,
     active: bool,
+    #[sqlx(default)]
+    position: Option<i64>,
     stock: Option<i32>,
     minimum_quantity: i32,
     banquet: bool,
@@ -121,6 +127,9 @@ struct ProductInput {
     images: Option<Vec<String>>,
     #[serde(default = "default_true")]
     active: bool,
+    // Product editors may echo the read-only position from the catalog response.
+    #[serde(rename = "position")]
+    _position: Option<i64>,
     stock: Option<i32>,
     minimum_quantity: Option<i32>,
     banquet: Option<bool>,
@@ -233,7 +242,7 @@ fn validate_banquet_quantity(quantity: i64, minimum: i32) -> ApiResult<()> {
 
 async fn products(State(state): State<AppState>) -> ApiResult<Json<Vec<Product>>> {
     Ok(Json(
-        sqlx::query_as("SELECT * FROM products WHERE active ORDER BY id")
+        sqlx::query_as("SELECT * FROM catalog_products WHERE active ORDER BY position")
             .fetch_all(&state.pool)
             .await?,
     ))
@@ -245,10 +254,61 @@ async fn admin_products(
 ) -> ApiResult<Json<Vec<Product>>> {
     auth::require_admin(&state, &headers).await?;
     Ok(Json(
-        sqlx::query_as("SELECT * FROM products ORDER BY id")
+        sqlx::query_as("SELECT * FROM catalog_products ORDER BY position NULLS LAST, id")
             .fetch_all(&state.pool)
             .await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CatalogOrderInput {
+    previous_ids: Vec<i64>,
+    product_ids: Vec<i64>,
+}
+
+async fn reorder_products(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<CatalogOrderInput>,
+) -> ApiResult<Json<Value>> {
+    auth::require_admin(&state, &headers).await?;
+    let mut remaining: HashSet<_> = input.previous_ids.iter().copied().collect();
+    if input.product_ids.len() != input.previous_ids.len()
+        || remaining.len() != input.previous_ids.len()
+        || input
+            .product_ids
+            .iter()
+            .any(|id| *id <= 0 || !remaining.remove(id))
+    {
+        return Err(ApiError::bad_request(
+            "Pořadí musí obsahovat stejné produkty, každý právě jednou.",
+        ));
+    }
+
+    // Reorders and membership changes write the same row. A retry is safe
+    // when the first request committed but its response did not arrive.
+    let result = sqlx::query(
+        "UPDATE catalog_order SET product_ids=$2
+         WHERE id=1 AND (product_ids=$1 OR product_ids=$2)",
+    )
+    .bind(input.previous_ids)
+    .bind(&input.product_ids)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::conflict(
+            "Nabídka se mezitím změnila. Načtěte aktuální pořadí produktů.",
+        ));
+    }
+    Ok(Json(json!({"product_ids": input.product_ids})))
+}
+
+async fn catalog_product(conn: &mut PgConnection, id: i64) -> ApiResult<Product> {
+    Ok(sqlx::query_as("SELECT * FROM catalog_products WHERE id=$1")
+        .bind(id)
+        .fetch_one(conn)
+        .await?)
 }
 
 async fn create_product(
@@ -264,10 +324,10 @@ async fn create_product(
     )?;
     let mut tx = state.pool.begin().await?;
     categories::ensure(&mut tx, &input.category).await?;
-    let product: Product = sqlx::query_as(
+    let id: i64 = sqlx::query_scalar(
         "INSERT INTO products(name,description,category,tag,weight,price_cents,ingredients,allergens,
                               image,active,stock,minimum_quantity,variants,banquet,images)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *",
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id",
     ).bind(&input.name).bind(&input.description).bind(&input.category).bind(&input.tag)
         .bind(&input.weight).bind(input.price_cents).bind(&input.ingredients)
         .bind(&input.allergens).bind(input.image.as_deref().unwrap_or_default())
@@ -275,11 +335,12 @@ async fn create_product(
         .bind(input.variants.as_deref().unwrap_or(&[])).bind(input.banquet.unwrap_or(false))
         .bind(input.images.as_deref().unwrap_or_default()).fetch_one(&mut *tx).await?;
     sqlx::query("INSERT INTO product_prices(product_id,price_cents,changed_by) VALUES ($1,$2,$3)")
-        .bind(product.id)
-        .bind(product.price_cents)
+        .bind(id)
+        .bind(input.price_cents)
         .bind(admin.id)
         .execute(&mut *tx)
         .await?;
+    let product = catalog_product(&mut tx, id).await?;
     tx.commit().await?;
     Ok(Json(product))
 }
@@ -312,17 +373,17 @@ async fn update_product(
         input.banquet.unwrap_or(old.banquet),
         input.minimum_quantity.unwrap_or(old.minimum_quantity),
     )?;
-    let product = sqlx::query_as(
+    sqlx::query(
         "UPDATE products SET name=$2,description=$3,category=$4,tag=$5,weight=$6,price_cents=$7,
                  ingredients=$8,allergens=$9,image=COALESCE($10,image),active=$11,stock=$12,
                  minimum_quantity=COALESCE($13,minimum_quantity),variants=COALESCE($14,variants),
                  banquet=COALESCE($15,banquet),images=COALESCE($16,images),version=version+1,updated_at=now()
-         WHERE id=$1 RETURNING *",
+         WHERE id=$1",
     ).bind(id).bind(&input.name).bind(&input.description).bind(&input.category).bind(&input.tag)
         .bind(&input.weight).bind(input.price_cents).bind(&input.ingredients)
         .bind(&input.allergens).bind(&input.image).bind(input.active).bind(input.stock)
         .bind(input.minimum_quantity).bind(input.variants).bind(input.banquet).bind(input.images)
-        .fetch_one(&mut *tx).await?;
+        .execute(&mut *tx).await?;
     if old.price_cents != input.price_cents {
         sqlx::query(
             "INSERT INTO product_prices(product_id,price_cents,changed_by) VALUES ($1,$2,$3)",
@@ -333,6 +394,7 @@ async fn update_product(
         .execute(&mut *tx)
         .await?;
     }
+    let product = catalog_product(&mut tx, id).await?;
     tx.commit().await?;
     Ok(Json(product))
 }

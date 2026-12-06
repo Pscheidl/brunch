@@ -156,6 +156,11 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     let sold_out = app.product("Vyprodaná houstička", true).await;
     let described = app.product("Houstička s delším popisem", true).await;
     app.product("NEVEŘEJNÝ ARCHIVOVANÝ PRODUKT", false).await;
+    sqlx::query("UPDATE catalog_order SET product_ids=$1 WHERE id=1")
+        .bind([described, active, sold_out].as_slice())
+        .execute(&app.pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE products SET description=$1 WHERE id=$2")
         .bind("Poctivé pečivo, které potěší každého. Další podrobnosti patří pouze do detailu.")
         .bind(described)
@@ -179,6 +184,12 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     assert!(html.contains("id=\"server-content\""));
     assert!(html.contains("Bylinková houstička"));
     assert!(html.contains("Vyprodaná houstička"));
+    let headings: Vec<_> = html
+        .split("<h3><a href=\"/?product=")
+        .skip(1)
+        .map(|part| part.split('"').next().unwrap().parse::<i64>().unwrap())
+        .collect();
+    assert_eq!(headings, [described, active, sold_out]);
     assert!(
         html.contains("<p class=\"product-excerpt\">Čerstvá houstička s bylinkovým sýrem.</p>")
     );
