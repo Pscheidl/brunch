@@ -14,6 +14,8 @@ pub struct Product {
     pub ingredients: String,
     pub allergens: String,
     pub image: String,
+    #[serde(default)]
+    pub images: Vec<String>,
     pub active: bool,
     pub stock: Option<i32>,
     #[serde(default)]
@@ -26,6 +28,17 @@ pub struct Product {
 }
 
 impl Product {
+    pub fn photo_paths(&self) -> impl Iterator<Item = &str> {
+        let paths = if self.images.is_empty() {
+            std::slice::from_ref(&self.image)
+        } else {
+            &self.images
+        };
+        paths.iter().map(|path| path.trim()).filter(|path| {
+            !path.is_empty() && !path.starts_with("//") && !path.contains([':', '\\'])
+        })
+    }
+
     pub fn minimum(&self) -> u32 {
         self.minimum_quantity.max(1)
     }
@@ -482,12 +495,34 @@ mod tests {
             ingredients: String::new(),
             allergens: String::new(),
             image: String::new(),
+            images: Vec::new(),
             active: true,
             stock,
             minimum_quantity: 0,
             banquet: false,
             version: 1,
         }
+    }
+    #[test]
+    fn product_photos_keep_the_gallery_order_and_support_legacy_products() {
+        let mut value = serde_json::to_value(product(1, 100, None)).unwrap();
+        value.as_object_mut().unwrap().remove("images");
+        value["image"] = "/images/legacy.webp".into();
+        let mut item: Product = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            item.photo_paths().collect::<Vec<_>>(),
+            ["/images/legacy.webp"]
+        );
+        item.images = ["/api/images/front", "/api/images/back", "//other.test/x"]
+            .map(String::from)
+            .into();
+        assert_eq!(
+            item.photo_paths().collect::<Vec<_>>(),
+            ["/api/images/front", "/api/images/back"]
+        );
+        item.images.clear();
+        item.image.clear();
+        assert_eq!(item.photo_paths().next(), None);
     }
     #[test]
     fn cart_uses_stable_ids_and_exact_cents() {

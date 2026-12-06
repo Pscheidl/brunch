@@ -495,7 +495,7 @@ legend { margin-bottom: 9px; padding: 0; font-size: 12px; font-weight: 500; }
 .server-product { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 40px; padding-block: 36px 48px; }
 .server-product > .text-button, .server-product > h1 { grid-column: 1 / -1; }
 .server-product h1 { font-size: clamp(28px, 4vw, 42px); line-height: 1.2; letter-spacing: -.035em; }
-.server-product > .product-photo { align-self: start; }
+.server-product-gallery { align-self: start; min-width: 0; }
 .server-product .product-info { padding-top: 0; min-width: 0; }
 .server-product .product-info h2 { margin-top: 24px; font-size: 20px; }
 .server-product .product-info p, .server-delivery p { margin-block: 12px; line-height: 1.65; overflow-wrap: anywhere; }

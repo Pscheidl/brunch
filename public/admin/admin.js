@@ -415,8 +415,12 @@ async function productsPage() {
 function productDialog(product, categories) {
   const body = openDialog(product ? 'Upravit zboží' : 'Přidat zboží')
   const data = product || { name: '', description: '', category: '', minimum_quantity: 0, banquet: false, tag: '', weight: '', price_cents: 0, ingredients: '', allergens: '', image: '', active: true, stock: null }
+  const submit = el('button', { type: 'submit', class: 'button primary' }, 'Uložit zboží')
+  const gallery = productGallery(data, submit)
   const form = el('form', { onsubmit: event => saveForm(event, async values => {
-    const payload = Object.fromEntries(['name', 'description', 'category', 'tag', 'weight', 'ingredients', 'allergens', 'image'].map(key => [key, String(values.get(key)).trim()]))
+    const payload = Object.fromEntries(['name', 'description', 'category', 'tag', 'weight', 'ingredients', 'allergens'].map(key => [key, String(values.get(key)).trim()]))
+    payload.images = gallery.readImages()
+    payload.image = payload.images[0] || ''
     payload.variants = String(values.get('variants') || '').split('\n').map(value => value.trim()).filter(Boolean)
     if (payload.variants.length > 30 || payload.variants.some(value => [...value].length > 120)) throw new Error('Varianty mohou obsahovat nejvýše 30 hodnot, každou do 120 znaků.')
     payload.price_cents = cents(values.get('price'))
@@ -427,11 +431,17 @@ function productDialog(product, categories) {
     if (payload.minimum_quantity > 2147483647) throw new Error('Zadaný minimální odběr je příliš vysoký.')
     payload.active = values.has('active')
     if (product) payload.version = product.version
-    await api(product ? `/api/admin/products/${product.id}` : '/api/admin/products', { method: product ? 'PUT' : 'POST', body: JSON.stringify(payload) })
+    gallery.editor.disabled = true
+    try {
+      await api(product ? `/api/admin/products/${product.id}` : '/api/admin/products', { method: product ? 'PUT' : 'POST', body: JSON.stringify(payload) })
+    } finally {
+      gallery.editor.disabled = false
+    }
+    if (!body.isConnected || !dialog.open) { renderPage(); return }
     dialog.close()
     notify(product ? 'Zboží bylo upraveno.' : 'Nové zboží bylo přidáno.')
     renderPage()
-  }) }, el('div', { class: 'form-grid' }, field('Název', 'name', data.name, { required: true, maxlength: 150, full: true }), field('Popis', 'description', data.description, { kind: 'textarea', maxlength: 2000, full: true }), selectField('Kategorie', 'category', [['', 'Bez kategorie'], ...categories.slice().sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(category => [category.name, category.name])], data.category), field('Štítek', 'tag', data.tag, { maxlength: 80, placeholder: 'Např. Z naší pece' }), field('Cena v Kč', 'price', (data.price_cents / 100).toFixed(2), { required: true, inputmode: 'decimal', placeholder: '119,00' }), field('Hmotnost / objem', 'weight', data.weight, { maxlength: 80, placeholder: 'Např. 180 g' }), field('Banketní pečivo', 'banquet', data.banquet, { type: 'checkbox', hint: 'Kusy se započítávají do společného minima banketního pečiva v objednávce.' }), field('Minimální odběr v kusech', 'minimum_quantity', data.minimum_quantity || '', { type: 'number', min: 0, max: 99, step: 1, hint: 'Prázdné pole nebo nula znamená bez minima. Při prvním přidání do košíku se nastaví zadaný počet.' }), field('Počet dostupných kusů', 'stock', data.stock, { type: 'number', min: 0, max: 1000000, step: 1, hint: 'Prázdné pole znamená neomezené množství. Nula znamená vyprodáno.' }), field('Obrázek', 'image', data.image, { maxlength: 500, placeholder: '/images/produkt.webp', hint: 'Cesta k obrázku na tomto webu. Pro výchozí vzhled ponechte prázdné.' }), field('Složení', 'ingredients', data.ingredients, { kind: 'textarea', maxlength: 2000, full: true }), field('Alergeny', 'allergens', data.allergens, { kind: 'textarea', maxlength: 1000, full: true }), field('Varianty (jedna na řádek)', 'variants', (data.variants || []).join('\n'), { kind: 'textarea', maxlength: 3630, full: true, hint: 'Nejvýše 30 variant, každá do 120 znaků. Zákazník si musí jednu vybrat. Prázdné pole znamená pevný produkt. Všechny varianty mají stejnou cenu. Cenově odlišné varianty založte jako samostatné produkty.' }), field('Zobrazovat v nabídce', 'active', data.active, { type: 'checkbox' })), el('p', { class: 'hint' }, 'Kategorie spravujete v sekci ', el('a', { href: '#categories', onclick: () => dialog.close() }, 'Kategorie'), '. Zde vybíráte z již vytvořených kategorií.'), el('p', { class: 'hint' }, 'Odškrtnutím nabídky zboží archivujete. Historie cen i dřívější objednávky zůstanou zachovány.'), el('div', { class: 'actions' }, button('Zrušit', () => dialog.close()), el('button', { type: 'submit', class: 'button primary' }, 'Uložit zboží')))
+  }) }, el('div', { class: 'form-grid' }, field('Název', 'name', data.name, { required: true, maxlength: 150, full: true }), field('Popis', 'description', data.description, { kind: 'textarea', maxlength: 2000, full: true }), selectField('Kategorie', 'category', [['', 'Bez kategorie'], ...categories.slice().sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(category => [category.name, category.name])], data.category), field('Štítek', 'tag', data.tag, { maxlength: 80, placeholder: 'Např. Z naší pece' }), field('Cena v Kč', 'price', (data.price_cents / 100).toFixed(2), { required: true, inputmode: 'decimal', placeholder: '119,00' }), field('Hmotnost / objem', 'weight', data.weight, { maxlength: 80, placeholder: 'Např. 180 g' }), field('Banketní pečivo', 'banquet', data.banquet, { type: 'checkbox', hint: 'Kusy se započítávají do společného minima banketního pečiva v objednávce.' }), field('Minimální odběr v kusech', 'minimum_quantity', data.minimum_quantity || '', { type: 'number', min: 0, max: 99, step: 1, hint: 'Prázdné pole nebo nula znamená bez minima. Při prvním přidání do košíku se nastaví zadaný počet.' }), field('Počet dostupných kusů', 'stock', data.stock, { type: 'number', min: 0, max: 1000000, step: 1, hint: 'Prázdné pole znamená neomezené množství. Nula znamená vyprodáno.' }), gallery.editor, field('Složení', 'ingredients', data.ingredients, { kind: 'textarea', maxlength: 2000, full: true }), field('Alergeny', 'allergens', data.allergens, { kind: 'textarea', maxlength: 1000, full: true }), field('Varianty (jedna na řádek)', 'variants', (data.variants || []).join('\n'), { kind: 'textarea', maxlength: 3630, full: true, hint: 'Nejvýše 30 variant, každá do 120 znaků. Zákazník si musí jednu vybrat. Prázdné pole znamená pevný produkt. Všechny varianty mají stejnou cenu. Cenově odlišné varianty založte jako samostatné produkty.' }), field('Zobrazovat v nabídce', 'active', data.active, { type: 'checkbox' })), el('p', { class: 'hint' }, 'Kategorie spravujete v sekci ', el('a', { href: '#categories', onclick: () => dialog.close() }, 'Kategorie'), '. Zde vybíráte z již vytvořených kategorií.'), el('p', { class: 'hint' }, 'Odškrtnutím nabídky zboží archivujete. Historie cen i dřívější objednávky zůstanou zachovány.'), el('div', { class: 'actions' }, button('Zrušit', () => dialog.close()), submit))
   const banquet = form.elements.banquet
   const minimum = form.elements.minimum_quantity
   const minimumHint = minimum.closest('label').querySelector('.hint')
@@ -458,46 +468,6 @@ function productDialog(product, categories) {
   form.prepend(warnings)
   form.addEventListener('input', refreshWarnings)
   refreshWarnings()
-  const imageField = form.querySelector('[name=image]')
-  const preview = el('div', { class: 'image-preview' })
-  const showPreview = () => {
-    const value = imageField.value.trim()
-    preview.replaceChildren()
-    if (value && !value.startsWith('//') && !value.includes(':')) preview.append(el('img', { src: value, alt: 'Náhled fotografie produktu', loading: 'lazy' }))
-  }
-  imageField.addEventListener('change', showPreview)
-  showPreview()
-  const uploadStatus = el('p', { class: 'hint', role: 'status' }, imageUploadHint)
-  const upload = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', 'aria-label': 'Nahrát fotografii' })
-  upload.addEventListener('change', async () => {
-    const file = upload.files[0]
-    if (!file) return
-    if (file.size > imageUploadLimitMiB * 1024 * 1024) {
-      uploadStatus.textContent = imageUploadSizeError
-      uploadStatus.className = 'error'
-      upload.value = ''
-      return
-    }
-    const submit = form.querySelector('[type=submit]')
-    upload.disabled = true
-    submit.disabled = true
-    uploadStatus.className = 'hint'
-    uploadStatus.textContent = 'Nahrávám fotografii…'
-    try {
-      const result = await api('/api/admin/images', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file })
-      imageField.value = result.url
-      showPreview()
-      uploadStatus.textContent = 'Fotografie je nahraná. Pro přiřazení produktu uložte zboží.'
-    } catch (error) {
-      uploadStatus.textContent = error.message
-      uploadStatus.className = 'error'
-    } finally {
-      upload.disabled = false
-      submit.disabled = false
-      upload.value = ''
-    }
-  })
-  imageField.closest('label').after(el('div', { class: 'field full' }, el('label', {}, el('span', {}, 'Nahrát fotografii'), upload), uploadStatus, preview))
   body.append(form)
 }
 async function categoriesPage() {

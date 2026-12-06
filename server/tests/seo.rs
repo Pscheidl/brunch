@@ -230,6 +230,17 @@ async fn product_pages_have_specific_metadata_and_reject_nonexistent_products() 
     let app = TestApp::new().await;
     let active = app.product("Sýrová houstička", true).await;
     let archived = app.product("Archivovaná houstička", false).await;
+    let cover = "/images/cover.webp";
+    let second = "/images/filling.webp";
+    sqlx::query("UPDATE products SET images=$1 WHERE id=$2")
+        .bind([cover, second].as_slice())
+        .bind(active)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let home = app.get("/").await.text().await.unwrap();
+    assert!(home.contains(cover));
+    assert!(!home.contains(second));
     let response = app
         .get(&format!("/?product={active}&utm_source=test"))
         .await;
@@ -241,6 +252,22 @@ async fn product_pages_have_specific_metadata_and_reject_nonexistent_products() 
     assert!(html.contains("Pšeničná mouka, sýr, pažitka"));
     assert!(html.contains("Lepek, mléko"));
     assert!(html.contains("80 g"));
+    let metadata: Vec<_> = html
+        .split("<meta property=\"og:image\" content=\"")
+        .skip(1)
+        .map(|part| part.split('"').next().unwrap())
+        .collect();
+    assert_eq!(
+        metadata,
+        [
+            format!("{PUBLIC_URL}{cover}"),
+            format!("{PUBLIC_URL}{second}")
+        ]
+    );
+    assert!(html.contains(&format!(
+        "itemprop=\"image\" class=\"catalog-photo\" src=\"{cover}\""
+    )));
+    assert!(html.contains(&format!("itemprop=\"image\" src=\"{second}\"")));
     assert!(!html.contains("utm_source"));
 
     for query in [

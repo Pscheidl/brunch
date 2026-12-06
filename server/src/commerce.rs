@@ -87,6 +87,7 @@ struct Product {
     ingredients: String,
     allergens: String,
     image: String,
+    images: Vec<String>,
     active: bool,
     stock: Option<i32>,
     minimum_quantity: i32,
@@ -116,8 +117,8 @@ struct ProductInput {
     ingredients: String,
     #[serde(default)]
     allergens: String,
-    #[serde(default)]
-    image: String,
+    image: Option<String>,
+    images: Option<Vec<String>>,
     #[serde(default = "default_true")]
     active: bool,
     stock: Option<i32>,
@@ -145,6 +146,20 @@ fn email(value: &str) -> ApiResult<String> {
     auth::normalize_email(value)
 }
 
+fn product_image_path(value: &str, required: bool) -> ApiResult<String> {
+    let path = clean(value, "obrázek", 500, required)?;
+    if path.starts_with("//")
+        || path.contains([':', '\\', '<', '>', '"', '\''])
+        || path.chars().any(char::is_whitespace)
+        || path.split('/').any(|s| s == "..")
+    {
+        return Err(ApiError::bad_request(
+            "Obrázek musí být místní URL cesta bez nadřazených složek.",
+        ));
+    }
+    Ok(path)
+}
+
 impl ProductInput {
     fn validate(&mut self) -> ApiResult<()> {
         if let Some(variants) = &mut self.variants {
@@ -166,21 +181,26 @@ impl ProductInput {
         self.weight = clean(&self.weight, "hmotnost", 80, false)?;
         self.ingredients = clean(&self.ingredients, "složení", 5000, false)?;
         self.allergens = clean(&self.allergens, "alergeny", 1000, false)?;
-        self.image = clean(&self.image, "obrázek", 500, false)?;
+        if let Some(images) = &mut self.images {
+            let mut seen = HashSet::new();
+            for image in images {
+                *image = product_image_path(image, true)?;
+                if !seen.insert(image.as_str()) {
+                    return Err(ApiError::bad_request(
+                        "Fotografie produktu se nesmějí opakovat.",
+                    ));
+                }
+            }
+            // An ordered gallery also specifies the cover for single-photo readers.
+            self.image = None;
+        } else if let Some(image) = &mut self.image {
+            *image = product_image_path(image, false)?;
+        }
         if !(0..=MAX_PRICE).contains(&self.price_cents)
             || self.stock.is_some_and(|s| !(0..=MAX_STOCK).contains(&s))
         {
             return Err(ApiError::bad_request(
                 "Cena nebo skladové množství jsou mimo povolený rozsah.",
-            ));
-        }
-        if self.image.starts_with("//")
-            || self.image.contains([':', '\\', '<', '>', '"', '\''])
-            || self.image.chars().any(char::is_whitespace)
-            || self.image.split('/').any(|s| s == "..")
-        {
-            return Err(ApiError::bad_request(
-                "Obrázek musí být místní URL cesta bez nadřazených složek.",
             ));
         }
         Ok(())
@@ -245,11 +265,15 @@ async fn create_product(
     let mut tx = state.pool.begin().await?;
     categories::ensure(&mut tx, &input.category).await?;
     let product: Product = sqlx::query_as(
-        "INSERT INTO products(name,description,category,tag,weight,price_cents,ingredients,allergens,image,active,stock,minimum_quantity,variants,banquet) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *",
+        "INSERT INTO products(name,description,category,tag,weight,price_cents,ingredients,allergens,
+                              image,active,stock,minimum_quantity,variants,banquet,images)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *",
     ).bind(&input.name).bind(&input.description).bind(&input.category).bind(&input.tag)
         .bind(&input.weight).bind(input.price_cents).bind(&input.ingredients)
-        .bind(&input.allergens).bind(&input.image).bind(input.active).bind(input.stock)
-        .bind(input.minimum_quantity.unwrap_or(0)).bind(input.variants.as_deref().unwrap_or(&[])).bind(input.banquet.unwrap_or(false)).fetch_one(&mut *tx).await?;
+        .bind(&input.allergens).bind(input.image.as_deref().unwrap_or_default())
+        .bind(input.active).bind(input.stock).bind(input.minimum_quantity.unwrap_or(0))
+        .bind(input.variants.as_deref().unwrap_or(&[])).bind(input.banquet.unwrap_or(false))
+        .bind(input.images.as_deref().unwrap_or_default()).fetch_one(&mut *tx).await?;
     sqlx::query("INSERT INTO product_prices(product_id,price_cents,changed_by) VALUES ($1,$2,$3)")
         .bind(product.id)
         .bind(product.price_cents)
@@ -289,11 +313,16 @@ async fn update_product(
         input.minimum_quantity.unwrap_or(old.minimum_quantity),
     )?;
     let product = sqlx::query_as(
-        "UPDATE products SET name=$2,description=$3,category=$4,tag=$5,weight=$6,price_cents=$7,ingredients=$8,allergens=$9,image=$10,active=$11,stock=$12,minimum_quantity=COALESCE($13,minimum_quantity),variants=COALESCE($14,variants),banquet=COALESCE($15,banquet),version=version+1,updated_at=now() WHERE id=$1 RETURNING *",
+        "UPDATE products SET name=$2,description=$3,category=$4,tag=$5,weight=$6,price_cents=$7,
+                 ingredients=$8,allergens=$9,image=COALESCE($10,image),active=$11,stock=$12,
+                 minimum_quantity=COALESCE($13,minimum_quantity),variants=COALESCE($14,variants),
+                 banquet=COALESCE($15,banquet),images=COALESCE($16,images),version=version+1,updated_at=now()
+         WHERE id=$1 RETURNING *",
     ).bind(id).bind(&input.name).bind(&input.description).bind(&input.category).bind(&input.tag)
         .bind(&input.weight).bind(input.price_cents).bind(&input.ingredients)
         .bind(&input.allergens).bind(&input.image).bind(input.active).bind(input.stock)
-        .bind(input.minimum_quantity).bind(input.variants).bind(input.banquet).fetch_one(&mut *tx).await?;
+        .bind(input.minimum_quantity).bind(input.variants).bind(input.banquet).bind(input.images)
+        .fetch_one(&mut *tx).await?;
     if old.price_cents != input.price_cents {
         sqlx::query(
             "INSERT INTO product_prices(product_id,price_cents,changed_by) VALUES ($1,$2,$3)",

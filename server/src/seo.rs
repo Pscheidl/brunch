@@ -37,11 +37,17 @@ struct Product {
     price_cents: i64,
     ingredients: String,
     allergens: String,
-    image: String,
+    images: Vec<String>,
     stock: Option<i32>,
     minimum_quantity: i32,
     banquet: bool,
     variants: Vec<String>,
+}
+
+impl Product {
+    fn photos(&self) -> impl Iterator<Item = &str> {
+        self.images.iter().filter_map(|path| local_image(path))
+    }
 }
 
 #[derive(FromRow)]
@@ -146,7 +152,7 @@ async fn storefront(State(state): State<AppState>, RawQuery(query): RawQuery) ->
 }
 
 async fn render(state: &AppState, id: Option<i64>) -> ApiResult<Option<String>> {
-    let products: Vec<Product> = sqlx::query_as("SELECT id,name,description,category,weight,price_cents,ingredients,allergens,image,stock,minimum_quantity,banquet,variants FROM products WHERE active ORDER BY id")
+    let products: Vec<Product> = sqlx::query_as("SELECT id,name,description,category,weight,price_cents,ingredients,allergens,images,stock,minimum_quantity,banquet,variants FROM products WHERE active ORDER BY id")
         .fetch_all(&state.pool).await?;
     let selected = id.and_then(|id| products.iter().find(|p| p.id == id));
     if id.is_some() && selected.is_none() {
@@ -193,16 +199,20 @@ async fn render(state: &AppState, id: Option<i64>) -> ApiResult<Option<String>> 
         escape(&description),
         escape(&canonical)
     );
-    let photo = selected
-        .and_then(|p| local_image(&p.image))
-        .or_else(|| local_image(&site.hero_image))
-        .unwrap_or("/images/brunch-spread.webp");
-    if let Ok(url) = url::Url::parse(&format!("{origin}/")).and_then(|base| base.join(photo)) {
-        let _ = write!(
-            head,
-            "<meta property=\"og:image\" content=\"{}\">",
-            escape(url.as_str())
-        );
+    let mut photos: Vec<_> = selected.into_iter().flat_map(Product::photos).collect();
+    if photos.is_empty() {
+        photos.push(local_image(&site.hero_image).unwrap_or("/images/brunch-spread.webp"));
+    }
+    if let Ok(base) = url::Url::parse(&format!("{origin}/")) {
+        for photo in photos {
+            if let Ok(url) = base.join(photo) {
+                let _ = write!(
+                    head,
+                    "<meta property=\"og:image\" content=\"{}\">",
+                    escape(url.as_str())
+                );
+            }
+        }
     }
     let content = public_content(&products, selected, &site);
     let Some((before, rest)) = template.split_once(HEAD_START) else {
@@ -234,8 +244,8 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
         "<div id=\"server-content\"><header class=\"site-header\"><div class=\"header-inner page-width\"><a class=\"brand\" href=\"/\"><img class=\"brand-wordmark\" src=\"/brand/wordmark.svg\" width=\"704\" height=\"168\" alt=\"Brunch Éra\"></a><nav aria-label=\"Hlavní navigace\"><a href=\"/#nabidka\">Naše nabídka</a></nav></div></header><main>",
     );
     if let Some(product) = selected {
-        html.push_str("<section class=\"page-width server-product\"><a class=\"text-button\" href=\"/#nabidka\">Zpět na nabídku</a>");
-        let _ = write!(html, "<h1>{}</h1>", escape(&product.name));
+        html.push_str("<section class=\"page-width server-product\" itemscope itemtype=\"https://schema.org/Product\"><a class=\"text-button\" href=\"/#nabidka\">Zpět na nabídku</a>");
+        let _ = write!(html, "<h1 itemprop=\"name\">{}</h1>", escape(&product.name));
         product_content(&mut html, product, true, site.banquet_minimum_quantity);
         html.push_str("</section>");
     } else {
@@ -290,14 +300,39 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
 }
 
 fn product_content(html: &mut String, product: &Product, detail: bool, banquet_minimum: i32) {
-    if let Some(image) = local_image(&product.image) {
+    let mut photos = product.photos().peekable();
+    if let Some(cover) = photos.next() {
+        if detail {
+            html.push_str("<div class=\"server-product-gallery\">");
+        }
+        let link = if detail {
+            escape(cover)
+        } else {
+            format!("/?product={}", product.id)
+        };
+        let property = if detail { " itemprop=\"image\"" } else { "" };
         let _ = write!(
             html,
-            "<a class=\"product-photo photo-frame\" href=\"/?product={}\"><img class=\"catalog-photo\" src=\"{}\" alt=\"{}\" loading=\"lazy\" decoding=\"async\"></a>",
-            product.id,
-            escape(image),
+            "<a class=\"product-photo photo-frame\" href=\"{link}\"><img{property} class=\"catalog-photo\" src=\"{}\" alt=\"{}\" loading=\"lazy\" decoding=\"async\"></a>",
+            escape(cover),
             escape(&product.name)
         );
+        if detail {
+            if photos.peek().is_some() {
+                html.push_str("<div class=\"product-gallery-thumbnails\" role=\"group\" aria-label=\"Další fotografie produktu\">");
+                for (index, photo) in photos.enumerate() {
+                    let photo = escape(photo);
+                    let _ = write!(
+                        html,
+                        "<a href=\"{photo}\"><img itemprop=\"image\" src=\"{photo}\" alt=\"{}, fotografie {}\" width=\"56\" height=\"56\" loading=\"lazy\" decoding=\"async\"></a>",
+                        escape(&product.name),
+                        index + 2
+                    );
+                }
+                html.push_str("</div>");
+            }
+            html.push_str("</div>");
+        }
     }
     html.push_str("<div class=\"product-info\">");
     if !detail {
@@ -316,7 +351,11 @@ fn product_content(html: &mut String, product: &Product, detail: bool, banquet_m
             );
         }
     } else {
-        let _ = write!(html, "<p>{}</p>", escape(&product.description));
+        let _ = write!(
+            html,
+            "<p itemprop=\"description\">{}</p>",
+            escape(&product.description)
+        );
     }
     let _ = write!(
         html,

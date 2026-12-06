@@ -356,6 +356,128 @@ async fn public_contacts_validate_publish_preserve_legacy_updates_and_conflict()
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn product_gallery_preserves_order_cover_and_shared_photos() {
+    let app = TestApp::new().await;
+    let admin = app.login("admin@example.test").await;
+    let guest = app.client();
+    let blob_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO images(id,content_type,data,created_by)
+         SELECT gen_random_uuid(),'image/jpeg',decode('ffd8ffd9','hex'),id
+         FROM users WHERE email='admin@example.test' RETURNING id",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let shared = format!("/api/images/{blob_id}");
+    let side = "/images/detail.jpg";
+    let top = "/images/shora.jpg";
+    let collection = "/api/admin/products";
+    let other = app
+        .post(
+            &admin,
+            collection,
+            &json!({
+                "name":"Druhý produkt","price_cents":2000,"image":shared
+            }),
+        )
+        .await;
+    assert_eq!(other["images"], json!([shared]));
+    let product = app
+        .post(
+            &admin,
+            collection,
+            &json!({
+                "name":"Houska","price_cents":2000,"images":[shared,side,top],"image":side
+            }),
+        )
+        .await;
+    assert_eq!(product["images"], json!([shared, side, top]));
+    assert_eq!(product["image"], shared);
+    let path = format!("{collection}/{}", product["id"]);
+    let edit = |version: &Value, mut fields: Value| {
+        fields["name"] = json!("Houska");
+        fields["price_cents"] = json!(2000);
+        fields["version"] = version.clone();
+        fields
+    };
+    for invalid in [
+        json!([side, side]),
+        json!([top, " "]),
+        json!([top, "//other.example/photo"]),
+    ] {
+        let body = edit(&product["version"], json!({"images":invalid}));
+        app.call(
+            &admin,
+            Method::PUT,
+            &path,
+            Some(&body),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let reorder = edit(&product["version"], json!({"images":[top,shared,side]}));
+    let reordered = app
+        .call(&admin, Method::PUT, &path, Some(&reorder), StatusCode::OK)
+        .await;
+    assert_eq!(reordered["image"], top);
+    let stale = edit(&product["version"], json!({"images":[]}));
+    app.call(
+        &admin,
+        Method::PUT,
+        &path,
+        Some(&stale),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let catalog = app.get(&guest, "/api/products").await;
+    assert!(
+        catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == product["id"]
+                && p["images"] == json!([top, shared, side])
+                && p["image"] == top)
+    );
+
+    // Both omitted fields preserve the gallery. An old single-photo editor
+    // replaces just the cover, coalescing any duplicate already in the gallery.
+    let mut current = reordered;
+    for (fields, expected) in [
+        (json!({}), json!([top, shared, side])),
+        (
+            json!({"image":"/images/new.jpg"}),
+            json!(["/images/new.jpg", shared, side]),
+        ),
+        (json!({"image":side}), json!([side, shared])),
+        (json!({"image":""}), json!([shared])),
+        (json!({"images":[],"image":side}), json!([])),
+    ] {
+        let update = edit(&current["version"], fields);
+        current = app
+            .call(&admin, Method::PUT, &path, Some(&update), StatusCode::OK)
+            .await;
+        assert_eq!(current["images"], expected);
+        assert_eq!(current["image"], expected[0].as_str().unwrap_or(""));
+    }
+    let catalog = app.get(&admin, collection).await;
+    assert!(catalog.as_array().unwrap().contains(&current));
+    assert!(catalog.as_array().unwrap().contains(&other));
+    let response = guest
+        .get(format!("{}{shared}", app.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.bytes().await.unwrap().as_ref(),
+        [255, 216, 255, 217]
+    );
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn product_variants_validate_selection_and_preserve_order_snapshot() {
     let app = TestApp::new().await;
     let guest = app.client();
@@ -909,7 +1031,7 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
     let comparisons = [
         (
             "products",
-            " - 'minimum_quantity' - 'variants' - 'banquet' - 'vegan'",
+            " - 'minimum_quantity' - 'variants' - 'banquet' - 'vegan' - 'images'",
         ),
         ("images", ""),
         ("product_prices", ""),
@@ -941,6 +1063,18 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         .unwrap();
     // A repeated application start must also preserve migrated data and history.
     migrate(&pool).await.unwrap();
+    let galleries: Vec<Vec<String>> = sqlx::query_scalar("SELECT images FROM products ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        galleries,
+        [
+            vec!["/api/images/00000000-0000-0000-0000-000000000002".to_owned()],
+            vec![],
+            vec![],
+        ]
+    );
     for ((table, exclusions), expected) in comparisons.into_iter().zip(before) {
         let query =
             format!("SELECT jsonb_agg(to_jsonb(p){exclusions} ORDER BY p.id) FROM {table} p");
@@ -1057,7 +1191,7 @@ async fn plant_filter_removal_preserves_catalog_and_prices() {
     .await
     .unwrap();
     let comparisons = [
-        ("products", " - 'vegan'"),
+        ("products", " - 'vegan' - 'images'"),
         ("categories", ""),
         ("product_prices", ""),
     ];

@@ -1289,8 +1289,7 @@ fn Home() -> impl IntoView {
 }
 
 fn product_image(product: &Product) -> impl IntoView + use<> {
-    let path = product.image.trim();
-    if !path.is_empty() && !path.starts_with("//") && !path.contains([':', '\\']) {
+    if let Some(path) = product.photo_paths().next() {
         return leptos::either::Either::Left(view! {
             <img class="catalog-photo" src=path.to_owned() alt="" loading="lazy" decoding="async"/>
         });
@@ -1306,6 +1305,41 @@ fn product_image(product: &Product) -> impl IntoView + use<> {
     };
     leptos::either::Either::Right(view! { <span class=class aria-hidden="true"></span> })
 }
+
+fn product_gallery(product: &Product) -> impl IntoView + use<> {
+    let photos: Vec<_> = product.photo_paths().map(str::to_owned).collect();
+    let count = photos.len();
+    if count < 2 {
+        return leptos::either::Either::Left(view! {
+            <div class="detail-photo photo-frame" role="img" aria-label=product.name.clone()>
+                {product_image(product)}
+            </div>
+        });
+    }
+
+    let selected = RwSignal::new(0usize);
+    let name = product.name.clone();
+    let thumbnails = photos.iter().enumerate().map(|(index, path)| {
+        view! {
+            <button type="button" aria-label=format!("Zobrazit fotografii {} z {count}", index + 1)
+                aria-pressed=move || (selected.get() == index).to_string()
+                on:click=move |_| selected.set(index)>
+                <img src=path.clone() width="56" height="56" alt="" loading="lazy" decoding="async"/>
+            </button>
+        }
+    }).collect_view();
+    leptos::either::Either::Right(view! {
+        <div class="detail-photo photo-frame">
+            <img class="catalog-photo" src=move || photos[selected.get()].clone()
+                alt=move || format!("{name}, fotografie {} z {count}", selected.get() + 1)
+                decoding="async"/>
+        </div>
+        <div class="product-gallery-thumbnails" role="group" aria-label="Fotografie produktu">
+            {thumbnails}
+        </div>
+    })
+}
+
 #[component]
 fn HeroPhoto(shop: Shop) -> impl IntoView {
     let failed_source = RwSignal::new(None::<String>);
@@ -1525,7 +1559,7 @@ fn ProductDialog(shop: Shop) -> impl IntoView {
                 let long_description=summary!=p.description.trim();
                 view! {
                     <div class="product-detail-layout">
-                        <div class="detail-visual"><div class="detail-photo photo-frame" role="img" aria-label=p.name.clone()>{product_image(&p)}</div><p class="detail-provenance">"Z pekárny Mysterium Gaudi"</p></div>
+                        <div class="detail-visual">{product_gallery(&p)}<p class="detail-provenance">"Z pekárny Mysterium Gaudi"</p></div>
                         <div class="detail-content">
                             <div class="product-meta">{(!p.category.is_empty()).then(||view!{<span>{p.category}</span>})}<span>{p.weight}</span>{(!p.tag.trim().is_empty()).then(||view!{<span>{p.tag}</span>})}</div>
                             <h2 id="product-title">{p.name}</h2>
