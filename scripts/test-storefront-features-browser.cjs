@@ -6,7 +6,7 @@ const http = require('node:http')
 
 const output = path.resolve('output/storefront-features-browser')
 const products = [
-  { id: 1, name: 'Sendviče pro tým', minimum_quantity: 5 },
+  { id: 1, name: 'Sendviče pro tým', minimum_quantity: 5, description: 'Čerstvě připravené pečivo.\nDalší informace o náplních najdete v detailu.' },
   { id: 2, name: 'Malá svačina', category: 'Lehké svačiny', minimum_quantity: 0 }
 ].map(product => ({
   description: 'Čerstvě připravené pečivo.', category: 'Svačiny', tag: '', weight: '200 g',
@@ -75,11 +75,14 @@ async function main() {
     const photo = card.locator('.product-photo')
     const bounds = await photo.boundingBox()
     assert(bounds.height <= 245 && bounds.width / bounds.height > 1.2, 'Product photos share the compact landscape frame')
-    assert.equal(await card.locator('.catalog-description').count(), 0, 'Descriptions stay out of product cards')
+    assert.equal(await card.locator('.catalog-description').count(), 0, 'Full descriptions stay out of product cards')
+    assert.equal(await card.locator('.product-excerpt').innerText(), 'Čerstvě připravené pečivo.')
     await card.getByRole('link', { name: 'Detail a alergeny', exact: true }).click()
     await page.getByRole('dialog', { name: 'Sendviče pro tým', exact: true }).waitFor()
     assert(await page.locator('.detail-purchase').isVisible())
     assert(await page.locator('.detail-allergens').isVisible())
+    assert(await page.locator('.detail-description').evaluate(element => element.open))
+    assert.match(await page.locator('.detail-description').innerText(), /Další informace o náplních/)
     assert.equal(await page.locator('.detail-ingredients').getAttribute('open'), null)
     await page.locator('.detail-ingredients summary').click()
     assert(await page.locator('.detail-ingredients p').isVisible())

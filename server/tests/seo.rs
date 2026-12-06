@@ -154,7 +154,14 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     let app = TestApp::new().await;
     let active = app.product("Bylinková houstička", true).await;
     let sold_out = app.product("Vyprodaná houstička", true).await;
+    let described = app.product("Houstička s delším popisem", true).await;
     app.product("NEVEŘEJNÝ ARCHIVOVANÝ PRODUKT", false).await;
+    sqlx::query("UPDATE products SET description=$1 WHERE id=$2")
+        .bind("Poctivé pečivo, které potěší každého. Další podrobnosti patří pouze do detailu.")
+        .bind(described)
+        .execute(&app.pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE products SET stock=0 WHERE id=$1")
         .bind(sold_out)
         .execute(&app.pool)
@@ -172,7 +179,13 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     assert!(html.contains("id=\"server-content\""));
     assert!(html.contains("Bylinková houstička"));
     assert!(html.contains("Vyprodaná houstička"));
-    assert!(!html.contains("Čerstvá houstička s bylinkovým sýrem."));
+    assert!(
+        html.contains("<p class=\"product-excerpt\">Čerstvá houstička s bylinkovým sýrem.</p>")
+    );
+    assert!(
+        html.contains("<p class=\"product-excerpt\">Poctivé pečivo, které potěší každého.</p>")
+    );
+    assert!(!html.contains("Další podrobnosti patří pouze do detailu."));
     assert!(html.contains("hero-visual"));
     assert!(html.contains("src=\"/images/brunch-spread.webp\""));
     assert!(html.contains(&format!("href=\"/?product={active}\"")));
@@ -199,6 +212,15 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
         html, crawler,
         "people and crawlers must receive identical HTML"
     );
+    let detail = app
+        .get(&format!("/?product={described}"))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(detail.contains(
+        "Poctivé pečivo, které potěší každého. Další podrobnosti patří pouze do detailu."
+    ));
     app.close().await;
 }
 
@@ -310,9 +332,7 @@ async fn metadata_and_visible_content_escape_untrusted_product_text() {
     for path in ["/".to_owned(), format!("/?product={id}")] {
         let html = app.get(&path).await.text().await.unwrap();
         assert!(html.contains("Sýr &amp; &lt;script&gt;alert(1)&lt;/script&gt;"));
-        if path != "/" {
-            assert!(html.contains("&lt;img src=x onerror=alert(2)&gt; &amp; chuť"));
-        }
+        assert!(html.contains("&lt;img src=x onerror=alert(2)&gt; &amp; chuť"));
         for executable in [
             "<script>alert(1)</script>",
             "<img src=x onerror=alert(2)>",

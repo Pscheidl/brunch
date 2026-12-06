@@ -11,6 +11,9 @@ use axum::{
 use sqlx::FromRow;
 use std::fmt::Write;
 
+#[path = "../../src/product_excerpt.rs"]
+mod product_excerpt;
+
 const HOME_TITLE: &str = "Brunch Era · Dobrá pauza začíná tady";
 const HOME_DESCRIPTION: &str = "Poctivé houstičky z pekárny Mysterium Gaudi podle originální domácí receptury. Čerstvé svačiny.";
 const HEAD_START: &str = "<!--seo-head-start-->";
@@ -304,6 +307,14 @@ fn product_content(html: &mut String, product: &Product, detail: bool, banquet_m
             product.id,
             escape(&product.name)
         );
+        let excerpt = product_excerpt::excerpt(&product.description);
+        if !excerpt.is_empty() {
+            let _ = write!(
+                html,
+                "<p class=\"product-excerpt\">{}</p>",
+                escape(&excerpt)
+            );
+        }
     } else {
         let _ = write!(html, "<p>{}</p>", escape(&product.description));
     }

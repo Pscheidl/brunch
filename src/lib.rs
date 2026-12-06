@@ -8,4 +8,5 @@ pub mod catalog;
 mod catalog_description;
 mod delivery_calendar;
 pub mod icons;
+mod product_excerpt;
 mod working_day;

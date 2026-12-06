@@ -9,6 +9,7 @@ use crate::{
         DeliveryCalendar, date_label, earliest_date, prague_today, selectable_date,
     },
     icons::Icon,
+    product_excerpt,
 };
 use leptos::{html, prelude::*, task::spawn_local};
 use serde::{Deserialize, Serialize};
@@ -1339,6 +1340,10 @@ fn HeroPhoto(shop: Shop) -> impl IntoView {
 fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
     let id = product.id;
     let image = product_image(&product);
+    let excerpt = product_excerpt::excerpt(&product.description);
+    let excerpt_is_banquet_label = excerpt
+        .trim_end_matches('.')
+        .eq_ignore_ascii_case("Banketní pečivo");
     view! {
         <article class="product-card" class:in-cart={move ||shop.count(id)>0}>
             <a class="product-photo photo-frame" href=format!("/?product={id}") aria-label=format!("Podrobnosti: {}",product.name) on:click=move |event: leptos::ev::MouseEvent|{
@@ -1347,7 +1352,8 @@ fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
             <FavoriteButton id shop/>
             <div class="product-info">
                 <h3><a id=format!("product-link-{id}") href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}}>{product.name}</a></h3>
-                <div class="product-meta"><span>{product.weight}</span>{product.banquet.then(||view!{<span class="product-banquet">"Banketní pečivo"</span>})}{(product.minimum_quantity>1).then(|| view! {<span class="product-minimum">{format!("Min. {} ks",product.minimum_quantity)}</span>})}</div>
+                {(!excerpt.is_empty()).then(||view!{<p class="product-excerpt">{excerpt}</p>})}
+                <div class="product-meta"><span>{product.weight}</span>{(product.banquet && !excerpt_is_banquet_label).then(||view!{<span class="product-banquet">"Banketní pečivo"</span>})}{(product.minimum_quantity>1).then(|| view! {<span class="product-minimum">{format!("Min. {} ks",product.minimum_quantity)}</span>})}</div>
                 <div class="product-bottom"><span class="product-price">{money(product.price_cents)}<small class="product-unit">" / ks"</small>{(product.minimum_quantity>1).then(||view!{<small class="product-minimum-total">{format!("{} ks · {}",product.minimum_quantity,money(product.price_cents.saturating_mul(i64::from(product.minimum_quantity))))}</small>})}</span><QuantityControl id shop/></div>
                 <a class="product-detail-link" href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event){event.prevent_default();shop.open_product(id);}}>"Detail a alergeny"</a>
             </div>
