@@ -28,36 +28,41 @@ Po termínu se zákazníkovi nevrací odkaz na platbu ani se nezakládá nová r
 
 **Lhůta objednávky je odlišná od platební relace.** Teya Hosted Checkout podle dokumentace sám expiruje po 15 minutách a publikované rozhraní nemá parametr pro změnu této doby ani příkaz k předčasnému zrušení relace. Lokální hodinová lhůta jeho relaci neprodlužuje. Již otevřenou stránku brány také nelze lokální expirací přímo zneplatnit, proto se pozdní úhrada nikdy nezahazuje. Při nejasném výsledku se automaticky nezakládá náhradní platba. [Dokumentace Teya k expiraci relace](https://docs.teya.com/online-payments/hosted-checkout/customize#session-expiry).
 
-## Nastavení přístupových údajů
+## Zapnutí plateb v administraci
 
-Bez `TEYA_ENVIRONMENT` zůstává online volba vypnutá a server odmítne nové online objednávky. Stávající objednávky zůstávají v databázi. Pro zpracování rozpracovaných plateb musí zůstat příslušná konfigurace a veřejný webhook aktivní.
+### Údaje z portálu Teya
 
-1. U Teya získat přístup k developerskému prostředí a přihlašovací údaje konkrétní provozovny. Použít pouze oprávnění `checkout/sessions/create` a `checkout/sessions/id/get`. Refundace aplikace nevyžaduje.
-2. `client_secret` uložit v souboru mimo repozitář, zálohy zdrojů a adresáře `public`/`dist`. Vhodný je provozní správce tajných údajů nebo soubor vlastněný účtem služby s oprávněními `0600` či `0400`. Aplikace jiná oprávnění odmítne. Soubor nesmí být dostupný webovým serverem.
-3. Nastavit následující proměnné v prostředí služby. Nejde o údaje pro zákaznickou ani běžnou administrační stránku:
+1. Pro test si u Teya vyžádejte testovací provozovnu se službou e-commerce. Přihlaste se pomocí svého Teya ID do [testovacího Business Portálu](https://business.teya.xyz). Pro ostrý provoz zopakujte nastavení s produkční provozovnou v [produkčním Business Portálu](https://business.teya.com). Pokud potřebujete přístup, česká podpora uvádí adresu `pomoc@teya.com`. [Pokyny Teya pro vlastní integraci](https://help.teya.com/hc/cs-cz/articles/47742512702353-Vytvo%C5%99te-si-vlastn%C3%AD-integraci-s-Teya)
+2. Vyberte svoji provozovnu a v sekci **Integrations** vytvořte přístupové údaje pro e-commerce API. Připravte si **Store ID** vybrané provozovny, **Client ID** a **Client Secret**. Osobní e-mail a heslo slouží pouze k přihlášení do portálu. Brunch Era si přístupový token pro API obstará sama pomocí `client_credentials` a oprávnění `checkout/sessions/create` a `checkout/sessions/id/get`. [Návod pro Hosted Checkout](https://docs.teya.com/online-payments/hosted-checkout/get-started)
+3. U stejné provozovny zaregistrujte webhook pro `payment.succeeded.v1`. Pro produkci zadejte přesně `https://brunchera.cz/api/payments/teya/webhook`. U testovací provozovny použijte adresu z administrace testovacího obchodu. Z konfigurace právě vytvořeného webhooku zkopírujte jeho veřejný podpisový klíč. Aplikace přijímá RSA klíč o délce alespoň 2048 bitů včetně řádků `-----BEGIN PUBLIC KEY-----` a `-----END PUBLIC KEY-----`. Endpoint musí přijímat veřejné požadavky POST přes HTTPS a předat původní tělo i hlavičku `x-teya-signature`. [Webhooky Teya](https://docs.teya.com/online-payments/webhooks)
+
+### Zadání údajů do obchodu
+
+1. V administraci správce otevřete **Platby Teya**. V produkci je sekce na [brunchera.cz/admin/#teya-settings](https://brunchera.cz/admin/#teya-settings). Zkontrolujte zobrazené prostředí a adresu webhooku.
+2. Vyplňte **Store ID**, **Client ID**, **Client Secret** a **Veřejný klíč webhooku (PEM)**. Údaje můžete uložit předem s vypnutou volbou **Nabízet online platbu zákazníkům**. Formulář po uložení zobrazuje pouze identifikátory. Při další úpravě ponechte pole s tajemstvím a podpisovým klíčem prázdná pro zachování uložených hodnot. Změna Client ID vyžaduje nový Client Secret. Při výměně veřejného klíče začne server okamžitě přijímat podpisy novým klíčem. Dřívější platební relace nadále ověřuje také přes API.
+3. Pro aktivaci zaškrtněte **Nabízet online platbu zákazníkům** a klikněte na **Uložit nastavení**. Server ověří přihlášení k OAuth API pomocí Client ID a Client Secret. Správnost Store ID ověřte porovnáním s vybranou provozovnou v portálu. Při zapnutých platbách je Store ID uzamčené. Pokud ještě nevznikl žádný platební pokus, lze chybu opravit po vypnutí plateb. Změňte Store ID, vložte Client Secret a veřejný klíč webhooku správné provozovny, uložte vypnuté nastavení a teprve poté platby znovu zapněte. Po prvním pokusu zůstává Store ID uzamčené i po vypnutí plateb. Server tak může dál ověřovat rozpracované i pozdní úhrady.
+4. Nejdříve na samostatném stagingu projděte nákup s testovací kartou Teya. Ověřte úspěch a zamítnutí, návrat z brány a zpracování otevřené platby po restartu. U úspěšné platby ověřte doručení podepsaného webhooku (HTTP 204) a ve stejné objednávce v administraci částku, stav **Zaplaceno** a doklad s identifikátorem transakce. Aplikace průběžně ověřuje známé relace také přes API, proto samotný stav objednávky nepotvrzuje doručení webhooku. Po ověření připravte a zapněte produkční údaje v produkčním obchodu. Obě instalace používají vlastní databázi, konfiguraci i webhook. [Testovací karty a scénáře Teya](https://docs.teya.com/online-payments/testing)
+
+### Provozní nastavení a obnova VPS
+
+Docker Compose připojuje samostatný svazek `teya_settings` do `/var/lib/brunch/teya`. Proměnná `TEYA_ADMIN_CONFIG_DIR` odkazuje na tento adresář. Aplikace běžící pod UID 10001 do něj ukládá `settings.json` s oprávněním `0600`. Uložení přes administraci se projeví za běhu. Soubor obsahuje Client Secret. Při obnově na jiném VPS obnovte i tento svazek z chráněné provozní zálohy nebo znovu zadejte údaje v administraci. Záloha PostgreSQL zahrnuje objednávky a platby, soubor z tohoto svazku je třeba zálohovat samostatně.
+
+U instalace s výslovně nastaveným `TEYA_ENVIRONMENT` má přednost konfigurace na VPS. Stránka **Platby Teya** pak zobrazuje stav pouze pro čtení. Správce serveru v této variantě upraví odpovídající položky stávajícího `/etc/brunch/brunch.env`. Produkční nastavení používá následující hodnoty a vlastní identifikátory z portálu.
 
 ```dotenv
-APP_ENV=staging
-PUBLIC_URL=https://vas-obchod.example
-ONLINE_PAYMENT_TIMEOUT_MINUTES=60
-TEYA_ENVIRONMENT=staging
-TEYA_STORE_ID=identifikator-provozovny
-TEYA_CLIENT_ID=identifikator-klienta
-TEYA_CLIENT_SECRET_FILE=/etc/brunch/secrets/teya-client-secret
-TEYA_WEBHOOK_PUBLIC_KEY_FILE=/etc/brunch/teya-webhook-public.pem
+APP_ENV=production
+DOMAIN=brunchera.cz
+TEYA_ENVIRONMENT=production
+TEYA_STORE_ID=NAHRADIT_STORE_ID
+TEYA_CLIENT_ID=NAHRADIT_CLIENT_ID
+TEYA_CLIENT_SECRET_FILE=/run/brunch-secrets/teya-client-secret
+TEYA_WEBHOOK_PUBLIC_KEY_FILE=/run/brunch-secrets/teya-webhook-public.pem
 TEYA_WEBHOOK_PREVIOUS_PUBLIC_KEY_FILE=
 ```
 
-Ukázkovou doménu je potřeba nahradit skutečnou doménou. V režimech `APP_ENV=staging` a `APP_ENV=production` aplikace odmítne lokální či ukázkové veřejné adresy, ukázkové e-mailové adresy a SMTP bez TLS. Zapnuté `TEYA_ENVIRONMENT` musí odpovídat `APP_ENV`. Pro produkční instalaci se tedy mění obě hodnoty na `production`. Prázdné `TEYA_ENVIRONMENT` ponechá online platby vypnuté. Tyto režimy při prvním startu vytvoří provozní nastavení, ale nevloží ukázkové produkty. Stávající katalog ani nastavení se při restartu nepřepisují.
+Compose odvodí `PUBLIC_URL` z `DOMAIN`. Při výchozím `SECRETS_DIR=/etc/brunch/secrets` uložte samotný Client Secret na VPS do `/etc/brunch/secrets/teya-client-secret` pod UID/GID `10001:10001` s oprávněním `0600` nebo `0400`. Veřejný klíč webhooku uložte jako `/etc/brunch/secrets/teya-webhook-public.pem`, čitelný pro UID 10001. Oba musí být běžné soubory přímo v tomto adresáři. V proměnných `_FILE` jsou cesty platné **uvnitř kontejneru**. Při rotaci lze dočasně připojit předchozí veřejný klíč přes `TEYA_WEBHOOK_PREVIOUS_PUBLIC_KEY_FILE`. Údaje a klíče spravujte mimo Git a veřejně přístupné soubory.
 
-Konfiguraci lze před spuštěním ověřit příkazem `brunch-server --check-config`. Ověří také čitelnost a formát Teya klíčů, ale nepřipojuje se k PostgreSQL, SMTP ani Teya a nevypisuje tajné hodnoty. Úspěšná kontrola nenahrazuje skutečnou staging platbu. Pro připojení k databázi a heslo SMTP lze místo hodnot `DATABASE_URL` a `SMTP_PASSWORD` použít `DATABASE_URL_FILE` a `SMTP_PASSWORD_FILE`. Každý soubor musí mít absolutní cestu, oprávnění `0400` nebo `0600` a být mimo veřejné adresáře. Přímá hodnota a její varianta `_FILE` se nesmějí vyplnit současně.
-
-Veřejný klíč pro ověřování webhooků získat z Teya portálu důvěryhodnou cestou. Očekává se RSA veřejný PEM klíč `BEGIN PUBLIC KEY`, alespoň 2048 bitů. Není to privátní klíč obchodníka. Při rotaci lze po přechodnou dobu nakonfigurovat předchozí veřejný klíč ve druhém souboru. Klíče ani tajné údaje se nestahují z URL dodané ve webhooku. Konfigurace se načítá při startu služby, po výměně klíče je potřeba restart.
-
-4. V Teya portálu nastavit událost `payment.succeeded.v1` na `https://vas-obchod.example/api/payments/teya/webhook`. Endpoint musí být veřejně dostupný přes HTTPS, bez přihlášení, bez HTML výzvy ochrany proti robotům a bez přepisování těla požadavku. Ostatní zápisové API stále vyžaduje ochranu požadavku proti cizímu původu.
-5. Ověřit ve stagingu skutečnou platbu, zamítnutí, návrat zákazníka, doručení webhooku a restart aplikace během platby. Teprve potom přepnout samostatnou produkční instalaci na `production` s produkčními údaji a webhookovým klíčem. Staging a produkce nesmějí sdílet objednávkovou databázi.
-
-Adresy OAuth a API jsou pevně určené prostředím: `id.teya.xyz`, `api.teya.xyz` pro staging, `id.teya.com`, `api.teya.com` pro produkci. Server neposílá tajné údaje na nastavitelnou libovolnou URL a nesleduje HTTP přesměrování API. Přesměrování zákazníka povoluje pouze HTTPS na `checkout.teya.com`, ve stagingu také `checkout.teya.xyz`. Dokumentace uvádí příklady s `.com`, skutečnou URL daného staging účtu je ještě potřeba ověřit. Žádný tajný údaj není součástí veřejného API ani uloženého těla požadavku na platbu.
+Po změně souborové konfigurace spusťte `sudo /opt/brunch/current/deploy/brunch.sh check` a `sudo /opt/brunch/current/deploy/brunch.sh restart`. Kontrola ověří místní konfiguraci a formát klíčů. Přístup k Teya a zpracování celé platby ověřte postupem výše. Stagingová instalace používá `APP_ENV=staging`, vlastní `DOMAIN` a testovací údaje. Pokud používá souborovou konfiguraci, nastavte také `TEYA_ENVIRONMENT=staging`. [Nasazení na VPS](zoner-cloud.md)
 
 ## Restart, výpadky a opakovaná oznámení
 
@@ -101,4 +106,4 @@ Místní testy používají skutečný PostgreSQL, HTTP server a simulátor doku
 - [Online Payments API](https://docs.teya.com/apis/online-payments/apis)
 - [Webhooky, podpis a opakování](https://docs.teya.com/online-payments/webhooks)
 
-Dokumentace ověřena 24. 10. 2026. Při změně API znovu ověřit kontrakt a staging scénáře.
+Postup získání přístupových údajů, registrace webhooku a testování podle dokumentace Teya byl ověřen 10. 12. 2026.

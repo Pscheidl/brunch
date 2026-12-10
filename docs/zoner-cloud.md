@@ -161,32 +161,9 @@ Pro tajný SMTP soubor používejte například hostitelskou cestu `/etc/brunch/
 
 ## Teya Hosted Checkout
 
-Bez `TEYA_ENVIRONMENT` jsou online platby vypnuté. Platba hotově nebo terminálem při doručení může fungovat samostatně. Dokumentace integrace, ověřování webhooku a obnovy rozpracovaných plateb je v [teya-payments.md](teya-payments.md).
+Přístupové údaje ke své provozovně a veřejný podpisový klíč webhooku nastavte v administraci obchodu v sekci **Platby Teya**. Pro tuto správu ponechte `TEYA_ENVIRONMENT` v `/etc/brunch/brunch.env` prázdné. Docker Compose připojuje pro nastavení plateb samostatný svazek `teya_settings`. Online platby se zákazníkům začnou nabízet po jejich zapnutí správcem v administraci. Zálohu svazku s tajemstvím klienta chraňte samostatně vedle zálohy PostgreSQL.
 
-Pro aktivaci doplňte:
-
-```dotenv
-TEYA_ENVIRONMENT=staging
-TEYA_STORE_ID=skutecny-identifikator-provozovny
-TEYA_CLIENT_ID=skutecny-identifikator-klienta
-TEYA_CLIENT_SECRET_FILE=/run/brunch-secrets/teya-client-secret
-TEYA_WEBHOOK_PUBLIC_KEY_FILE=/run/brunch-secrets/teya-webhook-public.pem
-TEYA_WEBHOOK_PREVIOUS_PUBLIC_KEY_FILE=
-```
-
-Tento příklad patří k instalaci s `APP_ENV=staging`. Produkce vyžaduje `APP_ENV=production` a `TEYA_ENVIRONMENT=production`. Kombinaci staging aplikace a produkčních plateb nebo opačně validace odmítá.
-
-Soubor `teya-client-secret` obsahuje samotné tajemství klienta, bez názvu proměnné a bez uvozovek. Na hostiteli patří do `/etc/brunch/secrets/teya-client-secret`, s vlastníkem `10001:10001` a oprávněním `0600` nebo `0400`. Do kontejneru se tento adresář připojuje pouze pro čtení jako `/run/brunch-secrets`.
-
-`teya-webhook-public.pem` je RSA **veřejný** klíč od Teya ve formátu `BEGIN PUBLIC KEY`, alespoň 2048 bitů. Nejde o privátní klíč obchodníka. Při rotaci lze dočasně dodat i předchozí veřejný klíč. Po každé změně klíče nebo obsahu tajného souboru použijte `sudo /opt/brunch/current/deploy/brunch.sh restart`. Tento příkaz po kontrole znovu vytvoří aplikační kontejner, aby načetl nové soubory, a provede zdravotní kontrolu. Samotná změna souboru bez restartu jeho obsah v paměti aplikace neaktualizuje.
-
-V portálu Teya nastavte událost `payment.succeeded.v1` na adresu:
-
-```text
-https://VAŠE_DOMÉNA/api/payments/teya/webhook
-```
-
-Webhook nesmí blokovat přihlašování, HTML výzva proti robotům nebo přepis těla požadavku. Caddy jej předává aplikaci stejně jako ostatní API. Přijetí platby vyžaduje ověření u Teya, pouhý návrat zákazníka na web nestačí.
+Existující instalace s výslovně nastaveným `TEYA_ENVIRONMENT` pokračuje se soubory na VPS. Administrační stránka pak ukáže stav pouze pro čtení. Nastavení obou variant, přesné cesty k souborům, registraci webhooku a ověření platby popisuje [návod pro platby Teya](teya-payments.md).
 
 Staging a produkce musí mít jiné domény, konfigurace, přístupové údaje a databázové svazky. Změna `COMPOSE_PROJECT_NAME` vytváří odlišné prostředky Compose. S dodaným nastavením obě instalace potřebují vlastní VPS nebo IP a odpovídající předávání portů. Dvě současné instance na jednom hostiteli se stejnými porty 80 a 443 nelze spustit pouze změnou názvu projektu. Společná HTTPS proxy by vyžadovala samostatnou úpravu nasazení.
 

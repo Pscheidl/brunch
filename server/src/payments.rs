@@ -1,5 +1,7 @@
 //! Teya Hosted Checkout. A browser return is never evidence of payment.
 //! Both delivery and recovery use durable PostgreSQL work and authenticated session reads.
+pub mod settings;
+
 use crate::{ApiError, ApiResult, AppState, commerce, mail};
 use axum::{
     Json, Router,
@@ -40,11 +42,6 @@ impl TeyaConfig {
         let Some(environment) = env::var("TEYA_ENVIRONMENT").ok().filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
-        let suffix = match environment.as_str() {
-            "staging" => "xyz",
-            "production" => "com",
-            _ => return Err("TEYA_ENVIRONMENT musí být staging nebo production".into()),
-        };
         if !public_url.starts_with("https://") {
             return Err("Teya vyžaduje veřejné PUBLIC_URL s HTTPS pro návrat a webhook".into());
         }
@@ -79,24 +76,49 @@ impl TeyaConfig {
                 continue;
             };
             let pem = std::fs::read_to_string(path).map_err(|_| format!("Nelze číst {name}"))?;
-            let key = RsaPublicKey::from_public_key_pem(&pem)
-                .map_err(|_| format!("Neplatný RSA veřejný klíč v {name}"))?;
-            if key.n().bits() < 2048 {
-                return Err("Webhook klíč musí mít alespoň 2048 bitů".into());
-            }
-            webhook_public_keys.push(key);
+            webhook_public_keys.push(parse_public_key(&pem)?);
         }
-        Ok(Some(Self {
-            store_id: required("TEYA_STORE_ID")?,
-            client_id: required("TEYA_CLIENT_ID")?,
+        Ok(Some(Self::new(
+            &environment,
+            required("TEYA_STORE_ID")?,
+            required("TEYA_CLIENT_ID")?,
+            client_secret,
+            webhook_public_keys,
+        )?))
+    }
+
+    fn new(
+        environment: &str,
+        store_id: String,
+        client_id: String,
+        client_secret: String,
+        webhook_public_keys: Vec<RsaPublicKey>,
+    ) -> Result<Self, String> {
+        let suffix = match environment {
+            "staging" => "xyz",
+            "production" => "com",
+            _ => return Err("Prostředí Teya musí být staging nebo production".into()),
+        };
+        Ok(Self {
+            store_id,
+            client_id,
             client_secret,
             api_base: format!("https://api.teya.{suffix}"),
             token_url: format!("https://id.teya.{suffix}/oauth/v2/oauth-token"),
             checkout_host: format!("checkout.teya.{suffix}"),
-            environment,
+            environment: environment.to_owned(),
             webhook_public_keys,
-        }))
+        })
     }
+}
+
+fn parse_public_key(pem: &str) -> Result<RsaPublicKey, String> {
+    let key = RsaPublicKey::from_public_key_pem(pem)
+        .map_err(|_| "Neplatný veřejný RSA klíč webhooku.")?;
+    if key.n().bits() < 2048 {
+        return Err("Webhook klíč musí mít alespoň 2048 bitů".into());
+    }
+    Ok(key)
 }
 
 fn read_client_secret(
@@ -141,6 +163,7 @@ fn read_client_secret(
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(settings::routes())
         .route("/api/orders/{id}/payment", post(payment_status))
         .route("/api/payments/teya/webhook", post(webhook))
 }
@@ -151,12 +174,22 @@ pub async fn enqueue_configured(
     id: Uuid,
     state: &AppState,
 ) -> ApiResult<()> {
-    let config = state.config.teya.as_ref().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Online platba není dostupná.",
+    if state.config.teya_admin.is_some() {
+        // A store switch must see every order created with the former credentials.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended('brunch:teya-store', 0))",
         )
-    })?;
+        .execute(&mut *conn)
+        .await?;
+    }
+    let config = settings::gateway(&state.config)?
+        .checkout()
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Online platba není dostupná.",
+            )
+        })?;
     let total: i64 = sqlx::query_scalar("SELECT total_cents FROM orders WHERE id=$1 AND payment_method='card' AND status='awaiting_payment'")
         .bind(id).fetch_one(&mut *conn).await?;
     let return_url = format!("{}/?payment_return={id}", state.config.public_url);
@@ -189,7 +222,7 @@ async fn payment_status(
     let mut result: PaymentStatus = sqlx::query_as("SELECT o.status,o.payment_status,p.checkout_url,p.state AS payment_state,p.expires_at FROM orders o JOIN payment_attempts p ON p.order_id=o.id WHERE o.id=$1 AND o.idempotency_key=$2")
         .bind(id).bind(input.idempotency_key).fetch_optional(&state.pool).await?
         .ok_or_else(|| ApiError::not_found("Platba neexistuje."))?;
-    if state.config.teya.is_none()
+    if settings::gateway(&state.config)?.config.is_none()
         || result.payment_status == "paid"
         || result.payment_state != "ready"
         || result.status != "awaiting_payment"
@@ -249,13 +282,13 @@ async fn webhook(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<StatusCode> {
-    let config = state.config.teya.as_ref().ok_or_else(|| {
+    let config = settings::gateway(&state.config)?.config.ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "Příjem plateb není nakonfigurován.",
         )
     })?;
-    if !verify_signature(config, &headers, &body) {
+    if !verify_signature(&config, &headers, &body) {
         return Err(ApiError::unauthorized("Neplatný podpis oznámení."));
     }
     let envelope: Value =
@@ -335,6 +368,8 @@ struct Attempt {
 #[derive(Deserialize)]
 struct Token {
     access_token: String,
+    token_type: Option<String>,
+    scope: Option<String>,
 }
 #[derive(Deserialize)]
 struct Created {
@@ -391,11 +426,8 @@ async fn provider_json<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&body).map_err(|_| "provider_invalid_response")
 }
 
-pub async fn process_batch(state: &AppState) -> ApiResult<()> {
-    let Some(config) = &state.config.teya else {
-        return Ok(());
-    };
-    let client = reqwest::Client::builder()
+fn provider_client() -> ApiResult<reqwest::Client> {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
@@ -406,7 +438,14 @@ pub async fn process_batch(state: &AppState) -> ApiResult<()> {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Platební klient není dostupný.",
             )
-        })?;
+        })
+}
+
+pub async fn process_batch(state: &AppState) -> ApiResult<()> {
+    let Some(config) = settings::gateway(&state.config)?.config else {
+        return Ok(());
+    };
+    let client = provider_client()?;
     for _ in 0..10 {
         let lease = Uuid::new_v4();
         let attempt: Option<Attempt> = sqlx::query_as("UPDATE payment_attempts SET lease_id=$1,lease_until=now()+interval '2 minutes' WHERE order_id=(SELECT order_id FROM payment_attempts WHERE state IN ('pending','ready') AND next_check_at<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_check_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")
@@ -416,7 +455,7 @@ pub async fn process_batch(state: &AppState) -> ApiResult<()> {
             review(state, &attempt, lease, "configuration_changed").await?;
             continue;
         }
-        match reconcile(state, config, &client, &attempt, lease).await {
+        match reconcile(state, &config, &client, &attempt, lease).await {
             Ok(()) => (),
             Err(error) => {
                 if error == "receipt_conflict" || error == "order_transition_error" {
@@ -444,6 +483,44 @@ async fn review(state: &AppState, attempt: &Attempt, lease: Uuid, error: &str) -
     }
     Ok(())
 }
+async fn access_token(
+    client: &reqwest::Client,
+    config: &TeyaConfig,
+) -> Result<Token, &'static str> {
+    let token: Token = provider_json(
+        client
+            .post(&config.token_url)
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", &config.client_id),
+                ("client_secret", &config.client_secret),
+                ("scope", "checkout/sessions/create checkout/sessions/id/get"),
+            ])
+            .send()
+            .await
+            .map_err(|_| "provider_unavailable")?,
+    )
+    .await?;
+    if token.access_token.trim().is_empty()
+        || token
+            .token_type
+            .as_deref()
+            .is_some_and(|kind| !kind.eq_ignore_ascii_case("bearer"))
+        || token.scope.as_deref().is_some_and(|scope| {
+            ["checkout/sessions/create", "checkout/sessions/id/get"]
+                .iter()
+                .any(|required| {
+                    !scope
+                        .split_ascii_whitespace()
+                        .any(|granted| granted == *required)
+                })
+        })
+    {
+        return Err("provider_invalid_response");
+    }
+    Ok(token)
+}
+
 async fn reconcile(
     state: &AppState,
     config: &TeyaConfig,
@@ -471,20 +548,7 @@ async fn reconcile(
             .map_err(|_| "database_error")?;
         return Ok(());
     }
-    let token: Token = provider_json(
-        client
-            .post(&config.token_url)
-            .form(&[
-                ("grant_type", "client_credentials"),
-                ("client_id", &config.client_id),
-                ("client_secret", &config.client_secret),
-                ("scope", "checkout/sessions/create checkout/sessions/id/get"),
-            ])
-            .send()
-            .await
-            .map_err(|_| "provider_unavailable")?,
-    )
-    .await?;
+    let token = access_token(client, config).await?;
     let is_candidate = attempt.session_id.is_none() && attempt.candidate_session_id.is_some();
     let session_id = if let Some(id) = attempt
         .session_id
@@ -566,7 +630,7 @@ async fn reconcile(
     ) {
         ("COMPLETED", "SUCCESS") => "paid",
         ("COMPLETED", "FAILED") => "failed",
-        ("EXPIRED", "NONE" | "FAILED") => "expired",
+        ("EXPIRED", "" | "NONE" | "FAILED") => "expired",
         ("ACTIVE", "" | "NONE" | "FAILED") => "ready",
         ("PROCESSING", "" | "NONE" | "FAILED") => "pending",
         _ => return Err("unrecognized_provider_status"),

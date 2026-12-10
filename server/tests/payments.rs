@@ -22,6 +22,7 @@ use sha2::Sha256;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{
     collections::HashMap,
+    os::unix::fs::PermissionsExt,
     str::FromStr,
     sync::{Arc, LazyLock, Mutex},
 };
@@ -283,6 +284,7 @@ impl TestApp {
             app_env: brunch_server::config::AppEnvironment::Development,
             trust_caddy_client_ip: false,
             payment_timeout_minutes: 60,
+            teya_admin: None,
             teya,
             database_url,
             bind: address,
@@ -512,6 +514,260 @@ impl TestApp {
             .unwrap();
         self.database.close().await;
     }
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn admin_can_store_teya_credentials_with_checkout_disabled_and_edit_them_after_restart() {
+    use brunch_server::payments::settings::AdminStore;
+
+    let directory = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let mut app = TestApp::new(None).await;
+    let config = Arc::make_mut(&mut app.state.config);
+    config.app_env = brunch_server::config::AppEnvironment::Staging;
+    config.public_url = "https://checkout.example.test".into();
+    config.teya_admin = Some(AdminStore::open(directory.path(), "staging").unwrap());
+    app.restart().await;
+    let path = "/api/admin/teya-settings";
+    let url = format!("{}{path}", app.url);
+    let admin = app.login_admin().await;
+    let initial = app.get(&admin, path).await;
+    assert_eq!(initial["configured"], false);
+    assert_eq!(initial["enabled"], false);
+    assert_eq!(
+        initial["webhook_url"],
+        "https://checkout.example.test/api/payments/teya/webhook"
+    );
+    let store = Uuid::new_v4().to_string();
+    let client_id = Uuid::new_v4().to_string();
+    let credentials = json!({
+        "version": initial["version"],
+        "store_id": store,
+        "client_id": client_id,
+        "client_secret": "local-test-client-secret",
+        "webhook_public_key": public_key(),
+        "enabled": false
+    });
+
+    let anonymous = app.client();
+    let customer = app.login("customer@example.test").await;
+    for (client, expected) in [
+        (&anonymous, StatusCode::UNAUTHORIZED),
+        (&customer, StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(client.get(&url).send().await.unwrap().status(), expected);
+        assert_eq!(
+            client
+                .put(&url)
+                .json(&credentials)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            expected
+        );
+    }
+
+    let put = |body: Value| admin.put(&url).json(&body).send();
+    let mut invalid = credentials.clone();
+    invalid["enabled"] = json!(true);
+    invalid["webhook_public_key"] = json!("invalid-public-key");
+    let rejected = put(invalid).await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        !rejected
+            .text()
+            .await
+            .unwrap()
+            .contains("local-test-client-secret")
+    );
+    assert_eq!(app.get(&admin, path).await, initial);
+
+    let saved: Value = put(credentials.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["environment"], "staging");
+    assert_eq!(saved["configured"], true);
+    assert_eq!(saved["enabled"], false);
+    assert_eq!(saved["store_id"], store);
+    assert_eq!(saved["client_id"], client_id);
+    assert_ne!(saved["version"], initial["version"]);
+    assert!(saved.get("client_secret").is_none());
+    assert!(saved.get("webhook_public_key").is_none());
+    assert!(!saved.to_string().contains("local-test-client-secret"));
+    assert!(!saved.to_string().contains("BEGIN PUBLIC KEY"));
+    assert_eq!(app.get(&admin, path).await, saved);
+    assert_eq!(
+        put(credentials.clone()).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+
+    Arc::make_mut(&mut app.state.config).teya_admin =
+        Some(AdminStore::open(directory.path(), "staging").unwrap());
+    app.restart().await;
+    assert_eq!(app.get(&admin, path).await, saved);
+    let mut edit = credentials;
+    edit["version"] = saved["version"].clone();
+    edit["client_secret"] = json!("");
+    edit["webhook_public_key"] = json!("");
+    let mut wrong_client = edit.clone();
+    wrong_client["client_id"] = json!(Uuid::new_v4());
+    assert_eq!(
+        put(wrong_client).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(app.get(&admin, path).await, saved);
+    let edited: Value = put(edit)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(edited["configured"], true);
+    assert_eq!(edited["enabled"], false);
+    assert_eq!(app.get(&admin, path).await, edited);
+    let public = app.get(&anonymous, "/api/settings").await;
+    assert_eq!(public["online_payment_enabled"], false);
+    assert!(!public.to_string().contains(&client_id));
+    let card = app.order_input(&anonymous, "card").await;
+    app.post(&anonymous, "/api/orders", &card, StatusCode::CONFLICT)
+        .await;
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn pausing_managed_checkout_keeps_old_payment_work_and_webhooks_active() {
+    use brunch_server::payments::settings::AdminStore;
+    use std::os::unix::fs::OpenOptionsExt;
+    let directory = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let store = Uuid::new_v4().to_string();
+    let client_id = Uuid::new_v4().to_string();
+    // Load the persisted state of a merchant that already passed activation.
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(directory.path().join("settings.json"))
+        .unwrap();
+    serde_json::to_writer(
+        file,
+        &json!({
+            "version": Uuid::new_v4(), "environment":"staging", "enabled":true, "activated":true,
+            "store_id":store, "client_id":client_id, "client_secret":"synthetic-merchant-secret",
+            "webhook_public_key":public_key()
+        }),
+    )
+    .unwrap();
+    let mut app = TestApp::new(None).await;
+    let config = Arc::make_mut(&mut app.state.config);
+    config.app_env = brunch_server::config::AppEnvironment::Staging;
+    config.teya_admin = Some(AdminStore::open(directory.path(), "staging").unwrap());
+    app.restart().await;
+    let client = app.client();
+    let admin = app.login_admin().await;
+    assert_eq!(
+        app.get(&client, "/api/settings").await["online_payment_enabled"],
+        true
+    );
+    let input = app.order_input(&client, "card").await;
+    let order = app
+        .post(&client, "/api/orders", &input, StatusCode::OK)
+        .await;
+    let id = Uuid::parse_str(order["id"].as_str().unwrap()).unwrap();
+    let (environment, saved_store, body): (String, String, Value) = sqlx::query_as(
+        "SELECT environment,store_id,request_body FROM payment_attempts WHERE order_id=$1",
+    )
+    .bind(id)
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(environment, "staging");
+    assert_eq!(saved_store, store);
+    assert_eq!(body["store_id"], store);
+
+    let path = "/api/admin/teya-settings";
+    let active = app.get(&admin, path).await;
+    let paused: Value = admin
+        .put(format!("{}{path}", app.url))
+        .json(&json!({
+            "version":active["version"], "store_id":store, "client_id":client_id,
+            "client_secret":"", "webhook_public_key":"", "enabled":false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(paused["enabled"], false);
+    assert_eq!(paused["store_locked"], true);
+    let change_store = admin.put(format!("{}{path}", app.url)).json(&json!({
+        "version":paused["version"], "store_id":Uuid::new_v4(), "client_id":client_id,
+        "client_secret":"synthetic-replacement", "webhook_public_key":public_key(), "enabled":false
+    })).send().await.unwrap();
+    assert_eq!(change_store.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        app.get(&client, "/api/settings").await["online_payment_enabled"],
+        false
+    );
+    let next = app.order_input(&client, "card").await;
+    app.post(&client, "/api/orders", &next, StatusCode::CONFLICT)
+        .await;
+
+    // An expired attempt without a known session is processed before any provider I/O.
+    sqlx::query(
+        "UPDATE payment_attempts SET expires_at=now()-interval '1 second' WHERE order_id=$1",
+    )
+    .bind(id)
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    app.run_due().await;
+    let reason: String =
+        sqlx::query_scalar("SELECT last_error FROM payment_attempts WHERE order_id=$1")
+            .bind(id)
+            .fetch_one(&app.state.pool)
+            .await
+            .unwrap();
+    assert_eq!(reason, "order_deadline_passed");
+    let notice = serde_json::to_vec(&json!({"event":"payment.succeeded.v1", "data":{
+        "transaction_id":"tr_late", "session_id":"late-session", "merchant_reference":id,
+        "amount":body["amount"], "status":"SUCCESS"
+    }}))
+    .unwrap();
+    assert_eq!(app.webhook(&notice, None).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        app.webhook(&notice, Some(&signature(&notice))).await,
+        StatusCode::NO_CONTENT
+    );
+    let recovered: (String, String) =
+        sqlx::query_as("SELECT state,candidate_session_id FROM payment_attempts WHERE order_id=$1")
+            .bind(id)
+            .fetch_one(&app.state.pool)
+            .await
+            .unwrap();
+    assert_eq!(recovered, ("pending".into(), "late-session".into()));
+    assert_eq!(
+        app.status(&client, &order, &input).await["payment_status"],
+        "unpaid"
+    );
+    app.close().await;
 }
 
 #[tokio::test]
@@ -1354,7 +1610,7 @@ async fn declined_attempt_in_active_session_can_later_succeed_without_new_paymen
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn expired_sessions_remain_unpaid_and_cancellation_restores_stock_exactly_once() {
-    for payment_status in ["NONE", "FAILED"] {
+    for payment_status in [None, Some("NONE"), Some("FAILED")] {
         let (provider, provider_task) = FakeTeya::start().await;
         let mut app = TestApp::new(Some(provider.config())).await;
         let client = app.client();

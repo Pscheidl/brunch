@@ -48,6 +48,7 @@ pub struct Config {
     pub app_env: AppEnvironment,
     pub trust_caddy_client_ip: bool,
     pub payment_timeout_minutes: u32,
+    pub teya_admin: Option<crate::payments::settings::AdminStore>,
     pub teya: Option<crate::payments::TeyaConfig>,
     pub database_url: String,
     pub bind: SocketAddr,
@@ -195,7 +196,27 @@ impl Config {
                     .into(),
             );
         }
+        let teya_admin = if teya_environment.is_empty()
+            && app_env.requires_public_services()
+            && let Some(path) = env::var_os("TEYA_ADMIN_CONFIG_DIR").filter(|p| !p.is_empty())
+        {
+            let path = Path::new(&path)
+                .canonicalize()
+                .map_err(|_| "Nelze otevřít adresář nastavení Teya.")?;
+            for public in [Path::new(&dist_dir), Path::new("public")] {
+                if public.canonicalize().is_ok_and(|dir| path.starts_with(dir)) {
+                    return Err("Údaje Teya nesmí být ve veřejném adresáři.".into());
+                }
+            }
+            Some(crate::payments::settings::AdminStore::open(
+                &path,
+                app_env.as_str(),
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
+            teya_admin,
             app_env,
             trust_caddy_client_ip,
             payment_timeout_minutes: payment_timeout(

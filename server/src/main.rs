@@ -33,7 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "Configuration is valid (APP_ENV={}, Teya={}).",
             config.app_env.as_str(),
-            if config.teya.is_some() {
+            if payments::settings::checkout_enabled(&config) {
                 "enabled"
             } else {
                 "disabled"
