@@ -436,7 +436,16 @@ struct Settings {
     version: i64,
 }
 
-async fn settings(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+async fn settings(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let mut environment = crate::payments::settings::checkout_environment(&state.config);
+    if state.config.app_env == crate::config::AppEnvironment::Production
+        && environment.as_deref() == Some("staging")
+        && !auth::current_user(&state, &headers)
+            .await?
+            .is_some_and(|user| user.is_admin)
+    {
+        environment = None;
+    }
     let (delivery_fee_cents, free_delivery_from_cents, delivery_postal_codes, banquet_minimum_quantity):
         (i64, Option<i64>, Vec<String>, i32) = sqlx::query_as(
             "SELECT delivery_fee_cents,free_delivery_from_cents,ARRAY(SELECT postal_code FROM delivery_areas WHERE active ORDER BY postal_code) AS delivery_postal_codes,banquet_minimum_quantity FROM shop_settings WHERE id=1",
@@ -444,7 +453,7 @@ async fn settings(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let site = site_settings::read(&state.pool).await?;
     let pickup = pickup::read(&state.pool).await?;
     Ok(Json(
-        json!({"delivery_fee_cents":delivery_fee_cents,"free_delivery_from_cents":free_delivery_from_cents,"delivery_postal_codes":delivery_postal_codes,"online_payment_enabled":crate::payments::settings::checkout_enabled(&state.config),"hero_image":site.hero_image,"hero_image_alt":site.hero_image_alt,"public_contact_email":site.public_contact_email,"public_contact_phone":site.public_contact_phone,"seller_name":site.seller_name,"seller_address":site.seller_address,"seller_ico":site.seller_ico,"delivery_area_label":site.delivery_area_label,"pickup":pickup,"banquet_minimum_quantity":banquet_minimum_quantity}),
+        json!({"delivery_fee_cents":delivery_fee_cents,"free_delivery_from_cents":free_delivery_from_cents,"delivery_postal_codes":delivery_postal_codes,"online_payment_enabled":environment.is_some(),"online_payment_environment":environment,"hero_image":site.hero_image,"hero_image_alt":site.hero_image_alt,"public_contact_email":site.public_contact_email,"public_contact_phone":site.public_contact_phone,"seller_name":site.seller_name,"seller_address":site.seller_address,"seller_ico":site.seller_ico,"delivery_area_label":site.delivery_area_label,"pickup":pickup,"banquet_minimum_quantity":banquet_minimum_quantity}),
     ))
 }
 
@@ -761,6 +770,8 @@ struct OrderInput {
     delivery_date: NaiveDate,
     delivery_slot: String,
     payment_method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    payment_environment: Option<String>,
     items: Vec<CartItem>,
     expected_total_cents: i64,
 }
@@ -1276,9 +1287,21 @@ async fn create_order(
     sqlx::query("INSERT INTO order_history(order_id,status,payment_status,changed_by) VALUES ($1,$2,'unpaid',$3)")
         .bind(id).bind(initial_status).bind(actor_id).execute(&mut *tx).await?;
     if online {
-        crate::payments::enqueue_configured(&mut tx, id, &state).await?;
+        crate::payments::enqueue_configured(
+            &mut tx,
+            id,
+            &state,
+            user.as_ref().is_some_and(|user| user.is_admin),
+            input.payment_environment.as_deref(),
+        )
+        .await?;
     }
     let order = read_order(&mut tx, id, false).await?;
+    if order.number.starts_with("TEST-") {
+        input.validate_delivery(&slots)?;
+        tx.commit().await?;
+        return Ok(Json(order));
+    }
     let summary = order_summary(&order);
     let terms_copy = accepted_terms.email_copy();
     let requested_time = requested_time_note(&order);
@@ -1382,6 +1405,9 @@ pub(crate) async fn expire_unpaid_order(conn: &mut PgConnection, id: Uuid) -> Ap
     .bind(id)
     .execute(&mut *conn)
     .await?;
+    if order.number.starts_with("TEST-") {
+        return Ok(true);
+    }
     let order_email: String =
         sqlx::query_scalar("SELECT order_email FROM shop_settings WHERE id=1")
             .fetch_one(&mut *conn)
@@ -1389,6 +1415,19 @@ pub(crate) async fn expire_unpaid_order(conn: &mut PgConnection, id: Uuid) -> Ap
     mail::enqueue(conn, &order.email, &format!("Objednávka {}: Vypršela", order.number),
         &format!("Vypršela lhůta pro online zaplacení objednávky {}. Objednávku už nepřijmeme k vyřízení a rezervované zboží jsme uvolnili.\n\nPokud jste již zaplatili, další platbu neprovádějte. Napište na {} a uveďte číslo objednávky, abychom mohli přijatou platbu prověřit.\n\nPokud jste nezaplatili a máte o zboží zájem, vytvořte novou objednávku.", order.number, order_email)).await?;
     Ok(true)
+}
+
+// A successful sandbox transaction on the live shop releases the stock without
+// moving the order into fulfilment. The provider may confirm the same test again.
+pub(crate) async fn complete_staging_test(conn: &mut PgConnection, id: Uuid) -> ApiResult<()> {
+    let closed = sqlx::query("UPDATE orders SET status='cancelled',version=version+1,updated_at=now() WHERE id=$1 AND status='awaiting_payment' AND payment_status='unpaid' AND number LIKE 'TEST-%'")
+        .bind(id).execute(&mut *conn).await?;
+    if closed.rows_affected() == 1 {
+        restore_order_stock(conn, id).await?;
+        sqlx::query("INSERT INTO order_history(order_id,status,payment_status) VALUES ($1,'cancelled','unpaid')")
+            .bind(id).execute(conn).await?;
+    }
+    Ok(())
 }
 
 // The caller must hold a transaction containing the verified payment record.
@@ -1867,7 +1906,7 @@ async fn apply_order_update(
     .bind(admin_id)
     .execute(&mut *conn)
     .await?;
-    if old.status != input.status {
+    if old.status != input.status && !old.number.starts_with("TEST-") {
         let pickup = old.fulfillment_method == "pickup";
         let label = match (pickup, input.status.as_str()) {
             (true, "out_for_delivery") => "Připravena k vyzvednutí",

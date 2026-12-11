@@ -1,5 +1,8 @@
 //! Real HTTP payment regressions using isolated PostgreSQL schemas and a local provider.
 //! Run with TEST_DATABASE_URL=... cargo test --test payments -- --ignored.
+#[path = "payments/environments.rs"]
+mod environments;
+
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -767,6 +770,163 @@ async fn pausing_managed_checkout_keeps_old_payment_work_and_webhooks_active() {
         app.status(&client, &order, &input).await["payment_status"],
         "unpaid"
     );
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn production_host_keeps_successful_sandbox_orders_out_of_fulfilment() {
+    let (provider, task) = FakeTeya::start().await;
+    let mut app = TestApp::new(Some(provider.config())).await;
+    Arc::make_mut(&mut app.state.config).app_env =
+        brunch_server::config::AppEnvironment::Production;
+    app.restart().await;
+    let guest = app.client();
+    let admin = app.login_admin().await;
+    assert_eq!(
+        app.get(&guest, "/api/settings").await["online_payment_enabled"],
+        false
+    );
+    assert_eq!(
+        app.get(&admin, "/api/settings").await["online_payment_environment"],
+        "staging"
+    );
+    let mut input = app.order_input(&admin, "card").await;
+    sqlx::query("UPDATE products SET stock=5 WHERE id=$1")
+        .bind(input["items"][0]["product_id"].as_i64().unwrap())
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
+    let initial_stock = app.stock(&input).await;
+    app.post(&admin, "/api/orders", &input, StatusCode::CONFLICT)
+        .await;
+    input["payment_environment"] = json!("production");
+    app.post(&admin, "/api/orders", &input, StatusCode::CONFLICT)
+        .await;
+    input["payment_environment"] = json!("staging");
+    app.post(&guest, "/api/orders", &input, StatusCode::CONFLICT)
+        .await;
+    let order = app
+        .post(&admin, "/api/orders", &input, StatusCode::OK)
+        .await;
+    assert!(order["number"].as_str().unwrap().starts_with("TEST-"));
+    assert_eq!(app.stock(&input).await, initial_stock - 1);
+    // The test designation survives a server configuration change and restart.
+    Arc::make_mut(&mut app.state.config).app_env = brunch_server::config::AppEnvironment::Staging;
+    app.restart().await;
+    provider.state.lock().unwrap().paid = true;
+    app.run_due().await;
+    let status = app.status(&admin, &order, &input).await;
+    assert_eq!(status["payment_state"], "paid");
+    assert_eq!(status["status"], "cancelled");
+    assert_eq!(status["payment_status"], "unpaid");
+    assert_eq!(app.stock(&input).await, initial_stock);
+    assert_eq!(app.payment_counts().await, (0, 0, 2, 0));
+    app.close().await;
+    task.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn overlapping_environments_bind_signatures_and_recovery_to_each_attempt() {
+    use brunch_server::payments::settings::AdminStore;
+    use std::os::unix::fs::OpenOptionsExt;
+    let directory = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let path = directory.path().join("settings.json");
+    let production_key = RsaPrivateKey::new(&mut StdRng::seed_from_u64(174), 2048).unwrap();
+    let store = Uuid::new_v4().to_string();
+    let profile = |key| {
+        json!({"activated": true, "store_id":store, "client_id":Uuid::new_v4(),
+        "client_secret":"synthetic-secret", "webhook_public_key":key})
+    };
+    let mut settings = json!({"environment":"production","enabled":true, "version":Uuid::new_v4(),
+        "profiles":{"staging":profile(public_key()),"production":profile(
+            RsaPublicKey::from(&production_key).to_public_key_pem(LineEnding::LF).unwrap())}});
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .unwrap();
+    serde_json::to_writer(file, &settings).unwrap();
+    let mut app = TestApp::new(None).await;
+    let config = Arc::make_mut(&mut app.state.config);
+    config.app_env = brunch_server::config::AppEnvironment::Production;
+    config.teya_admin = Some(AdminStore::open(directory.path(), "production").unwrap());
+    app.restart().await;
+    let admin = app.login_admin().await;
+    let mut attempts = Vec::new();
+    for environment in ["production", "staging"] {
+        settings["environment"] = json!(environment);
+        std::fs::write(&path, serde_json::to_vec(&settings).unwrap()).unwrap();
+        let mut input = app.order_input(&admin, "card").await;
+        input["payment_environment"] = json!(environment);
+        let order = app
+            .post(&admin, "/api/orders", &input, StatusCode::OK)
+            .await;
+        let id = Uuid::parse_str(order["id"].as_str().unwrap()).unwrap();
+        let checkout = format!(
+            "https://checkout.teya.{}/shared-session",
+            if environment == "production" {
+                "com"
+            } else {
+                "xyz"
+            }
+        );
+        sqlx::query("UPDATE payment_attempts SET state='ready',session_id='shared-session',checkout_url=$2 WHERE order_id=$1")
+            .bind(id).bind(&checkout).execute(&app.state.pool).await.unwrap();
+        attempts.push((environment, id, order, input, checkout));
+    }
+    let signer = SigningKey::<Sha256>::new(production_key);
+    for (environment, id, order, input, checkout) in &attempts {
+        assert_eq!(
+            app.status(&admin, order, input).await["checkout_url"],
+            checkout.as_str()
+        );
+        let notice = serde_json::to_vec(&json!({"event":"payment.succeeded.v1", "data":{
+            "transaction_id":"shared-transaction","session_id":"shared-session","merchant_reference":id,
+            "amount":{"currency":"CZK","value":input["expected_total_cents"]},"status":"SUCCESS"}})).unwrap();
+        let prod = STANDARD.encode(signer.sign(&notice).to_bytes());
+        let staging = signature(&notice);
+        let (right, wrong) = if *environment == "production" {
+            (&prod, &staging)
+        } else {
+            (&staging, &prod)
+        };
+        assert_eq!(
+            app.webhook(&notice, Some(wrong)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            app.webhook(&notice, Some(right)).await,
+            StatusCode::NO_CONTENT
+        );
+        // The trigger also scopes legacy receipt inserts from a rolling deployment.
+        sqlx::query("INSERT INTO payment_receipts(order_id,transaction_id,session_id,amount_cents,currency) VALUES($1,'shared-transaction','shared-session',1,'CZK')")
+            .bind(id).execute(&app.state.pool).await.unwrap();
+        let saved: String =
+            sqlx::query_scalar("SELECT environment FROM payment_receipts WHERE order_id=$1")
+                .bind(id)
+                .fetch_one(&app.state.pool)
+                .await
+                .unwrap();
+        assert_eq!(&saved, environment);
+    }
+    // Both profiles need to reach reconciliation even when only staging is selected.
+    // Expiring a sessionless attempt lets this assertion run entirely offline.
+    sqlx::query("UPDATE payment_attempts SET session_id=NULL,candidate_session_id=NULL,expires_at=now()-interval '1 second'")
+        .execute(&app.state.pool).await.unwrap();
+    app.run_due().await;
+    let reviewed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM payment_attempts WHERE last_error='order_deadline_passed'",
+    )
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(reviewed, 2);
     app.close().await;
 }
 

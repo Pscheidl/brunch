@@ -161,7 +161,7 @@ Pro tajný SMTP soubor používejte například hostitelskou cestu `/etc/brunch/
 
 ## Teya Hosted Checkout
 
-Přístupové údaje ke své provozovně a veřejný podpisový klíč webhooku nastavte v administraci obchodu v sekci **Platby Teya**. Pro tuto správu ponechte `TEYA_ENVIRONMENT` v `/etc/brunch/brunch.env` prázdné. Docker Compose připojuje pro nastavení plateb samostatný svazek `teya_settings`. Online platby se zákazníkům začnou nabízet po jejich zapnutí správcem v administraci. Zálohu svazku s tajemstvím klienta chraňte samostatně vedle zálohy PostgreSQL.
+Přístupové údaje ke své provozovně a veřejný podpisový klíč webhooku nastavte v administraci obchodu v sekci **Platby Teya**. Pro tuto správu ponechte `TEYA_ENVIRONMENT` v `/etc/brunch/brunch.env` prázdné. Docker Compose připojuje pro nastavení plateb samostatný svazek `teya_settings`. Správce v administraci vybere prostředí Teya. Na produkčním webu se zapnutá produkční brána nabízí zákazníkům a zapnutá testovací brána pouze přihlášeným správcům. Zálohu svazku s tajemstvím klienta chraňte samostatně vedle zálohy PostgreSQL.
 
 Existující instalace s výslovně nastaveným `TEYA_ENVIRONMENT` pokračuje se soubory na VPS. Administrační stránka pak ukáže stav pouze pro čtení. Nastavení obou variant, přesné cesty k souborům, registraci webhooku a ověření platby popisuje [návod pro platby Teya](teya-payments.md).
 

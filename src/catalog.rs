@@ -69,6 +69,7 @@ pub struct Settings {
     pub delivery_postal_codes: Vec<String>,
     #[serde(default)]
     pub online_payment_enabled: bool,
+    pub online_payment_environment: Option<String>,
     #[serde(default)]
     pub hero_image: String,
     #[serde(default)]
@@ -100,6 +101,7 @@ impl Default for Settings {
             free_delivery_from_cents: None,
             delivery_postal_codes: Vec::new(),
             online_payment_enabled: false,
+            online_payment_environment: None,
             hero_image: String::new(),
             hero_image_alt: String::new(),
             public_contact_email: String::new(),
@@ -214,6 +216,9 @@ pub struct Order {
     pub items: Vec<OrderItem>,
 }
 impl Order {
+    pub fn is_test_payment(&self) -> bool {
+        self.number.starts_with("TEST-") && self.payment_method == "card"
+    }
     pub fn is_pickup(&self) -> bool {
         self.fulfillment_method == "pickup"
     }
@@ -248,6 +253,7 @@ pub struct PaymentResponse {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PaymentRecovery {
+    pub payment_environment: Option<String>,
     pub order: Order,
     pub idempotency_key: String,
 }
@@ -290,6 +296,8 @@ pub struct OrderRequest {
     pub delivery_date: String,
     pub delivery_slot: String,
     pub payment_method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment_environment: Option<String>,
     pub items: Vec<RequestedItem>,
     pub expected_total_cents: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -297,9 +305,9 @@ pub struct OrderRequest {
 }
 
 impl OrderRequest {
-    /// Recover an unresolved attempt when only the displayed terms changed.
-    /// Every other field must match, including the cart, price, address and date.
-    pub fn recover_terms_for_retry(&mut self, signature: &str) -> bool {
+    /// Recover the original terms and gateway for an otherwise identical retry,
+    /// including orders from storefront versions that omitted either field.
+    pub fn recover_original_request(&mut self, signature: &str) -> bool {
         let Ok(serde_json::Value::Object(mut previous)) = serde_json::from_str(signature) else {
             return false;
         };
@@ -314,9 +322,21 @@ impl OrderRequest {
             return false;
         };
         current.remove("terms_version");
+        let previous_environment = match previous.remove("payment_environment") {
+            None => None,
+            Some(serde_json::Value::String(value))
+                if self.payment_method == "card"
+                    && matches!(value.as_str(), "production" | "staging") =>
+            {
+                Some(value)
+            }
+            _ => return false,
+        };
+        current.remove("payment_environment");
         if previous != current {
             return false;
         }
+        self.payment_environment = previous_environment;
         self.terms_version = previous_terms;
         true
     }
@@ -439,6 +459,7 @@ mod tests {
             delivery_date: "2026-11-23".into(),
             delivery_slot: "09:00–10:00".into(),
             payment_method: "cash_on_delivery".into(),
+            payment_environment: None,
             items: vec![RequestedItem {
                 variant: None,
                 product_id: 1,
@@ -454,14 +475,30 @@ mod tests {
         let mut original = order_request();
         original.terms_version = Some(1);
         let mut retry = order_request();
-        assert!(retry.recover_terms_for_retry(&serde_json::to_string(&original).unwrap()));
+        assert!(retry.recover_original_request(&serde_json::to_string(&original).unwrap()));
         assert_eq!(retry.terms_version, Some(1));
         original.terms_version = None;
         let signature = serde_json::to_string(&original).unwrap();
         let mut retry = order_request();
-        assert!(retry.recover_terms_for_retry(&signature));
+        assert!(retry.recover_original_request(&signature));
         assert_eq!(serde_json::to_string(&retry).unwrap(), signature);
         assert!(!signature.contains("terms_version"));
+    }
+
+    #[test]
+    fn online_retry_preserves_original_environment_after_a_switch_or_upgrade() {
+        for original_environment in [None, Some("production"), Some("staging")] {
+            let mut original = order_request();
+            original.payment_method = "card".into();
+            original.payment_environment = original_environment.map(str::to_owned);
+            let signature = serde_json::to_string(&original).unwrap();
+            for displayed in ["staging", "production"] {
+                let mut retry = original.clone();
+                retry.payment_environment = Some(displayed.into());
+                assert!(retry.recover_original_request(&signature));
+                assert_eq!(serde_json::to_string(&retry).unwrap(), signature);
+            }
+        }
     }
 
     #[test]
@@ -476,10 +513,10 @@ mod tests {
                 "date" => current.delivery_date = "2026-11-24".into(),
                 _ => unreachable!(),
             }
-            assert!(!current.recover_terms_for_retry(&original), "{change}");
+            assert!(!current.recover_original_request(&original), "{change}");
             assert_eq!(current.terms_version, Some(2));
         }
-        assert!(!order_request().recover_terms_for_retry("broken"));
+        assert!(!order_request().recover_original_request("broken"));
     }
 
     fn product(id: i64, cents: i64, stock: Option<i32>) -> Product {

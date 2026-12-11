@@ -2,7 +2,7 @@
 //! Both delivery and recovery use durable PostgreSQL work and authenticated session reads.
 pub mod settings;
 
-use crate::{ApiError, ApiResult, AppState, commerce, mail};
+use crate::{ApiError, ApiResult, AppState, commerce, config::AppEnvironment, mail};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -38,6 +38,10 @@ pub struct TeyaConfig {
     pub checkout_host: String,
 }
 impl TeyaConfig {
+    fn matches_attempt(&self, environment: &str, store_id: &str) -> bool {
+        self.environment == environment && self.store_id == store_id
+    }
+
     pub fn from_env(public_url: &str) -> Result<Option<Self>, String> {
         let Some(environment) = env::var("TEYA_ENVIRONMENT").ok().filter(|s| !s.is_empty()) else {
             return Ok(None);
@@ -75,8 +79,8 @@ impl TeyaConfig {
             } else {
                 continue;
             };
-            let pem = std::fs::read_to_string(path).map_err(|_| format!("Nelze číst {name}"))?;
-            webhook_public_keys.push(parse_public_key(&pem)?);
+            let key = std::fs::read_to_string(path).map_err(|_| format!("Nelze číst {name}"))?;
+            webhook_public_keys.push(parse_public_key(&key)?);
         }
         Ok(Some(Self::new(
             &environment,
@@ -112,9 +116,15 @@ impl TeyaConfig {
     }
 }
 
-fn parse_public_key(pem: &str) -> Result<RsaPublicKey, String> {
-    let key = RsaPublicKey::from_public_key_pem(pem)
-        .map_err(|_| "Neplatný veřejný RSA klíč webhooku.")?;
+fn parse_public_key(input: &str) -> Result<RsaPublicKey, String> {
+    const INVALID_KEY: &str = "Neplatný veřejný RSA klíč webhooku.";
+    let key = if let Ok(key) = RsaPublicKey::from_public_key_pem(input) {
+        key
+    } else {
+        let encoded: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        let der = STANDARD.decode(encoded).map_err(|_| INVALID_KEY)?;
+        RsaPublicKey::from_public_key_der(&der).map_err(|_| INVALID_KEY)?
+    };
     if key.n().bits() < 2048 {
         return Err("Webhook klíč musí mít alespoň 2048 bitů".into());
     }
@@ -173,6 +183,8 @@ pub async fn enqueue_configured(
     conn: &mut PgConnection,
     id: Uuid,
     state: &AppState,
+    allow_staging: bool,
+    expected_environment: Option<&str>,
 ) -> ApiResult<()> {
     if state.config.teya_admin.is_some() {
         // A store switch must see every order created with the former credentials.
@@ -190,6 +202,27 @@ pub async fn enqueue_configured(
                 "Online platba není dostupná.",
             )
         })?;
+    if expected_environment.is_some_and(|expected| expected != config.environment) {
+        return Err(ApiError::conflict(
+            "Platební prostředí se změnilo. Načtěte obchod znovu.",
+        ));
+    }
+    if state.config.app_env == AppEnvironment::Production && config.environment == "staging" {
+        if !allow_staging {
+            return Err(ApiError::conflict(
+                "Testovací platby jsou dostupné pouze správci.",
+            ));
+        }
+        if expected_environment != Some("staging") {
+            return Err(ApiError::conflict(
+                "Pro potvrzení testovací platby načtěte obchod znovu.",
+            ));
+        }
+        sqlx::query("UPDATE orders SET number='TEST-' || number WHERE id=$1")
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+    }
     let total: i64 = sqlx::query_scalar("SELECT total_cents FROM orders WHERE id=$1 AND payment_method='card' AND status='awaiting_payment'")
         .bind(id).fetch_one(&mut *conn).await?;
     let return_url = format!("{}/?payment_return={id}", state.config.public_url);
@@ -206,6 +239,10 @@ struct PaymentAccess {
 }
 #[derive(Serialize, FromRow)]
 struct PaymentStatus {
+    #[serde(skip)]
+    environment: String,
+    #[serde(skip)]
+    store_id: String,
     status: String,
     payment_status: String,
     checkout_url: Option<String>,
@@ -219,10 +256,13 @@ async fn payment_status(
 ) -> ApiResult<Json<PaymentStatus>> {
     // The unguessable original checkout key is a capability, never put it in a URL or logs.
     // This endpoint exposes no address or contact data and performs no calls to Teya.
-    let mut result: PaymentStatus = sqlx::query_as("SELECT o.status,o.payment_status,p.checkout_url,p.state AS payment_state,p.expires_at FROM orders o JOIN payment_attempts p ON p.order_id=o.id WHERE o.id=$1 AND o.idempotency_key=$2")
+    let mut result: PaymentStatus = sqlx::query_as("SELECT o.status,o.payment_status,p.environment,p.store_id,p.checkout_url,p.state AS payment_state,p.expires_at FROM orders o JOIN payment_attempts p ON p.order_id=o.id WHERE o.id=$1 AND o.idempotency_key=$2")
         .bind(id).bind(input.idempotency_key).fetch_optional(&state.pool).await?
         .ok_or_else(|| ApiError::not_found("Platba neexistuje."))?;
-    if settings::gateway(&state.config)?.config.is_none()
+    if !settings::gateway(&state.config)?
+        .configs
+        .iter()
+        .any(|config| config.matches_attempt(&result.environment, &result.store_id))
         || result.payment_status == "paid"
         || result.payment_state != "ready"
         || result.status != "awaiting_payment"
@@ -282,13 +322,18 @@ async fn webhook(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<StatusCode> {
-    let config = settings::gateway(&state.config)?.config.ok_or_else(|| {
-        ApiError::new(
+    let configs = settings::gateway(&state.config)?.configs;
+    if configs.is_empty() {
+        return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "Příjem plateb není nakonfigurován.",
-        )
-    })?;
-    if !verify_signature(&config, &headers, &body) {
+        ));
+    }
+    let signers: Vec<_> = configs
+        .iter()
+        .filter(|config| verify_signature(config, &headers, &body))
+        .collect();
+    if signers.is_empty() {
         return Err(ApiError::unauthorized("Neplatný podpis oznámení."));
     }
     let envelope: Value =
@@ -325,10 +370,16 @@ async fn webhook(
     let Some((environment, store_id, session_id)) = attempt else {
         return Err(ApiError::not_found("Neznámá platba."));
     };
+    if !signers
+        .iter()
+        .any(|config| config.matches_attempt(&environment, &store_id))
+    {
+        return Err(ApiError::unauthorized(
+            "Neplatný podpis oznámení pro tuto platbu.",
+        ));
+    }
     if total != Some(data.amount.value)
         || data.amount.currency != "CZK"
-        || environment != config.environment
-        || store_id != config.store_id
         || session_id.as_ref().is_some_and(|s| s != &data.session_id)
     {
         return Err(ApiError::conflict("Oznámení neodpovídá objednávce."));
@@ -442,20 +493,26 @@ fn provider_client() -> ApiResult<reqwest::Client> {
 }
 
 pub async fn process_batch(state: &AppState) -> ApiResult<()> {
-    let Some(config) = settings::gateway(&state.config)?.config else {
+    if settings::gateway(&state.config)?.configs.is_empty() {
         return Ok(());
-    };
+    }
     let client = provider_client()?;
     for _ in 0..10 {
         let lease = Uuid::new_v4();
         let attempt: Option<Attempt> = sqlx::query_as("UPDATE payment_attempts SET lease_id=$1,lease_until=now()+interval '2 minutes' WHERE order_id=(SELECT order_id FROM payment_attempts WHERE state IN ('pending','ready') AND next_check_at<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_check_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")
             .bind(lease).fetch_optional(&state.pool).await?;
         let Some(attempt) = attempt else { break };
-        if attempt.environment != config.environment || attempt.store_id != config.store_id {
+        // A checkout can activate a different profile between iterations. Read the
+        // profiles after claiming the order whose immutable route we need.
+        let configs = settings::gateway(&state.config)?.configs;
+        let Some(config) = configs
+            .iter()
+            .find(|c| c.matches_attempt(&attempt.environment, &attempt.store_id))
+        else {
             review(state, &attempt, lease, "configuration_changed").await?;
             continue;
-        }
-        match reconcile(state, &config, &client, &attempt, lease).await {
+        };
+        match reconcile(state, config, &client, &attempt, lease).await {
             Ok(()) => (),
             Err(error) => {
                 if error == "receipt_conflict" || error == "order_transition_error" {
@@ -636,12 +693,13 @@ async fn reconcile(
         _ => return Err("unrecognized_provider_status"),
     };
     let mut tx = state.pool.begin().await.map_err(|_| "database_error")?;
-    let mut order_status: String =
-        sqlx::query_scalar("SELECT status FROM orders WHERE id=$1 FOR UPDATE")
+    let (mut order_status, test_order): (String, bool) =
+        sqlx::query_as("SELECT status,number LIKE 'TEST-%' FROM orders WHERE id=$1 FOR UPDATE")
             .bind(attempt.order_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(|_| "database_error")?;
+    let confirmed_test = next == "paid" && test_order && attempt.environment == "staging";
     let ownership: (Option<Uuid>, Option<String>) = sqlx::query_as(
         "SELECT lease_id,session_id FROM payment_attempts WHERE order_id=$1 FOR UPDATE",
     )
@@ -662,6 +720,7 @@ async fn reconcile(
     .await
     .map_err(|_| "database_error")?;
     if deadline_passed
+        && !confirmed_test
         && order_status == "awaiting_payment"
         && commerce::expire_unpaid_order(&mut tx, attempt.order_id)
             .await
@@ -671,12 +730,22 @@ async fn reconcile(
     }
     let mut final_state = next;
     let mut final_error: Option<&str> = None;
-    if next == "paid" {
-        let transaction = session
-            .transaction_id
-            .as_ref()
-            .filter(|s| valid_id(s))
-            .ok_or("missing_transaction_id")?;
+    let verified_transaction = if next == "paid" {
+        Some(
+            session
+                .transaction_id
+                .as_deref()
+                .filter(|s| valid_id(s))
+                .ok_or("missing_transaction_id")?,
+        )
+    } else {
+        None
+    };
+    if confirmed_test {
+        commerce::complete_staging_test(&mut tx, attempt.order_id)
+            .await
+            .map_err(|_| "database_error")?;
+    } else if let Some(transaction) = verified_transaction {
         let receipt_inserted = sqlx::query("INSERT INTO payment_receipts(order_id,transaction_id,session_id,amount_cents,currency) VALUES ($1,$2,$3,$4,'CZK') ON CONFLICT(order_id) DO NOTHING")
             .bind(attempt.order_id).bind(transaction).bind(&session_id).bind(session.amount.value).execute(&mut *tx).await.map_err(|error| if matches!(&error, sqlx::Error::Database(error) if error.is_unique_violation()) { "receipt_conflict" } else { "database_error" })?.rows_affected() > 0;
         let receipt_matches: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM payment_receipts WHERE order_id=$1 AND transaction_id=$2 AND session_id=$3 AND amount_cents=$4)")
@@ -785,6 +854,28 @@ async fn discard_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webhook_key_formats_apply_the_same_rsa_validation() {
+        use rsa::pkcs8::{EncodePublicKey, LineEnding};
+
+        let weak = RsaPublicKey::new(3233u32.into(), 17u32.into()).unwrap();
+        let pem = weak.to_public_key_pem(LineEnding::LF).unwrap();
+        let encoded = STANDARD.encode(weak.to_public_key_der().unwrap().as_bytes());
+        let wrapped = format!("{}\r\n {}", &encoded[..8], &encoded[8..]);
+        for input in [&pem, &encoded, &wrapped] {
+            assert_eq!(
+                parse_public_key(input).unwrap_err(),
+                "Webhook klíč musí mít alespoň 2048 bitů"
+            );
+        }
+        for input in ["!", "bm90IGEga2V5"] {
+            assert_eq!(
+                parse_public_key(input).unwrap_err(),
+                "Neplatný veřejný RSA klíč webhooku."
+            );
+        }
+    }
 
     #[test]
     fn checkout_redirects_require_exact_https_teya_host() {

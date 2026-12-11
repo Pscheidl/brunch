@@ -322,6 +322,10 @@ async function orderDialog(id) {
     const onlineCancellable = online && order.online_payment?.cancellable === true
     if (online && order.online_payment) {
       const payment = order.online_payment
+      if (order.number.startsWith('TEST-')) {
+        const outcome = payment.state === 'paid' ? 'Teya potvrdila testovací platbu.' : 'Platba probíhá v testovacím prostředí Teya.'
+        body.append(el('p', { class: 'note' }, outcome + ' Objednávka neslouží k vyřízení.'))
+      }
       if (payment.expires_at) body.append(el('p', { class: 'hint' }, `Lhůta pro online platbu: ${dateTime(payment.expires_at)}.`))
       if (payment.receipt) {
         const receipt = payment.receipt

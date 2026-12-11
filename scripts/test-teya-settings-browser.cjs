@@ -16,7 +16,7 @@ async function main() {
     const publicKey = '-----BEGIN PUBLIC KEY-----\nTEST-ONLY-KEY\n-----END PUBLIC KEY-----'
     const saves = []
     const errors = []
-    let settings = { managed: true, environment: 'production', configured: false, enabled: false, store_locked: false, store_id: '', client_id: '', webhook_url: webhook, version: 'v0' }
+    let settings = { managed: true, environment: 'production', configured: false, enabled: false, store_locked: false, store_id: '', client_id: '', webhook_url: webhook, version: 'v0', profiles: {} }
 
     page.on('pageerror', error => errors.push(error.message))
     await page.route('**/*', async route => {
@@ -34,7 +34,8 @@ async function main() {
               return route.fulfill({ status: 409, json: { error: 'Nastavení se mezitím změnilo.' } })
             }
             saves.push(body)
-            settings = { ...settings, store_id: body.store_id, client_id: body.client_id, configured: true, enabled: body.enabled, store_locked: body.enabled, version: `v${saves.length}` }
+            const profile = { store_id: body.store_id, client_id: body.client_id, configured: true, store_locked: false }
+            settings = { ...settings, ...profile, environment: body.environment, enabled: body.enabled, store_locked: body.enabled, version: `v${saves.length}`, profiles: { ...settings.profiles, [body.environment]: profile } }
             return route.fulfill({ json: settings })
           }
         }
@@ -70,7 +71,7 @@ async function main() {
     await field('client_secret').fill(secret)
     await field('webhook_public_key').fill(publicKey)
     await save()
-    assert.deepEqual(saves[0], { version: 'v0', enabled: false, store_id: 'store-1', client_id: 'client-1', client_secret: secret, webhook_public_key: publicKey })
+    assert.deepEqual(saves[0], { version: 'v0', environment: 'production', enabled: false, store_id: 'store-1', client_id: 'client-1', client_secret: secret, webhook_public_key: publicKey })
     await page.waitForFunction(() => ['client_secret', 'webhook_public_key'].every(name => document.querySelector(`[name="${name}"]`)?.value === ''))
     assert.equal(await field('enabled').isChecked(), false)
 
@@ -84,10 +85,24 @@ async function main() {
     await field('client_id').fill('client-1')
     await field('enabled').check()
     await save()
-    assert.deepEqual(saves[1], { version: 'v1', enabled: true, store_id: 'store-1', client_id: 'client-1', client_secret: '', webhook_public_key: '' })
+    assert.deepEqual(saves[1], { version: 'v1', environment: 'production', enabled: true, store_id: 'store-1', client_id: 'client-1', client_secret: '', webhook_public_key: '' })
     await page.reload()
     assert.equal(await field('enabled').isChecked(), true)
     assert.equal(await field('store_id').evaluate(node => node.readOnly), true)
+    await field('client_secret').fill('unsaved-production-value')
+    await field('environment').selectOption('staging')
+    assert.match(await page.getByRole('status').innerText(), /Produkce/)
+    assert.equal(await page.getByRole('link', { name: 'Otevřít portál Teya' }).getAttribute('href'), 'https://business.teya.xyz')
+    assert.equal(await field('store_id').inputValue(), '')
+    assert.equal(await field('client_secret').inputValue(), '')
+    assert.equal(await field('webhook_public_key').evaluate(node => node.validity.valueMissing), true)
+    assert.equal(await field('enabled').isChecked(), false)
+    await field('webhook_public_key').fill('unsaved-staging-key')
+    await field('environment').selectOption('production')
+    assert.equal(await page.getByRole('link', { name: 'Otevřít portál Teya' }).getAttribute('href'), 'https://business.teya.com')
+    assert.equal(await field('webhook_public_key').inputValue(), '')
+    assert.equal(await field('client_secret').inputValue(), '')
+    assert.equal(await field('client_id').inputValue(), 'client-1')
     await field('enabled').uncheck()
     await save()
     assert.deepEqual(saves[2], { ...saves[1], version: 'v2', enabled: false })
@@ -115,12 +130,30 @@ async function main() {
     await page.reload()
     assert.equal(await field('enabled').isChecked(), false)
     assert.equal(await field('store_id').evaluate(node => node.readOnly), true, 'A store with a payment attempt stays locked after deactivation')
+    await field('environment').selectOption('staging')
+    await field('store_id').fill('test-store')
+    await field('client_id').fill('test-client')
+    await field('client_secret').fill('test-secret')
+    await field('webhook_public_key').fill(publicKey)
+    await field('enabled').check()
+    await save()
+    assert.deepEqual(saves[3], { version: 'v4', environment: 'staging', enabled: true, store_id: 'test-store', client_id: 'test-client', client_secret: 'test-secret', webhook_public_key: publicKey })
+    await page.reload()
+    assert.equal(await field('environment').inputValue(), 'staging')
+    assert.match(await page.getByRole('status').innerText(), /Testovací prostředí/)
+    await field('environment').selectOption('production')
+    assert.equal(await field('client_id').inputValue(), 'client-1')
+    assert.equal(await field('enabled').isChecked(), false)
+    assert.equal(await field('webhook_public_key').evaluate(node => node.required), false)
+    await field('enabled').check()
+    await save()
+    assert.deepEqual(saves[4], { ...saves[1], version: 'v4' })
     settings = { ...settings, managed: false }
     await page.reload()
     await page.getByText('Úpravy prostřednictvím administrace nejsou na tomto serveru povolené.', { exact: false }).waitFor()
     assert.equal(await saveButton.count(), 0)
     assert.deepEqual(errors, [])
-    console.log('Passed: initial credentials, redacted reload, activation and deactivation, stale edits, and read-only server-managed settings.')
+    console.log('Passed: initial credentials, switching Teya profiles, redacted reload, activation and deactivation, stale edits, and read-only server-managed settings.')
   } finally {
     await browser.close()
   }

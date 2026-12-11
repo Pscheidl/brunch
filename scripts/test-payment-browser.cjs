@@ -9,7 +9,7 @@ const http = require('node:http')
 const orderId = 'f542a8e9-61c2-4dfd-b389-0660605a191e'
 const product = { id: 1, name: 'Testovací svačina', description: 'Test platby', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, ingredients: 'Mouka', allergens: 'Lepek', image: '', active: true, stock: 99, version: 1 }
 const expiresAt = '2026-10-24T09:00:00Z'
-const order = { id: orderId, number: 'TEST-001', status: 'awaiting_payment', payment_method: 'card', payment_status: 'unpaid', payment_expires_at: expiresAt, subtotal_cents: 12000, delivery_fee_cents: 0, total_cents: 12000, email: 'test@example.test', street: 'Testovací 1', city: 'Praha', postal_code: '11000', delivery_date: '2026-10-26', delivery_slot: '09:00–10:00', created_at: '2026-10-24T08:00:00Z', version: 1, items: [{ product_id: 1, name: product.name, quantity: 1, unit_price_cents: 12000, total_cents: 12000 }] }
+const order = { id: orderId, number: 'BE-001', status: 'awaiting_payment', payment_method: 'card', payment_status: 'unpaid', payment_expires_at: expiresAt, subtotal_cents: 12000, delivery_fee_cents: 0, total_cents: 12000, email: 'test@example.test', street: 'Testovací 1', city: 'Praha', postal_code: '11000', delivery_date: '2026-10-26', delivery_slot: '09:00–10:00', created_at: '2026-10-24T08:00:00Z', version: 1, items: [{ product_id: 1, name: product.name, quantity: 1, unit_price_cents: 12000, total_cents: 12000 }] }
 const pending = { status: 'awaiting_payment', payment_status: 'unpaid', checkout_url: null, payment_state: 'pending', expires_at: expiresAt }
 const ready = { ...pending, payment_state: 'ready', checkout_url: 'https://checkout.teya.com/mock-session' }
 const paid = { status: 'new', payment_status: 'paid', checkout_url: null, payment_state: 'paid' }
@@ -55,13 +55,13 @@ async function setup(browser, base, options = {}) {
     }
     if (pathname === '/api/terms') return json({ version: 1, title: 'Obchodní podmínky', content: '## Testovací podmínky\n\nPodmínky pro místní test.', updated_at: '2026-11-21T12:00:00Z' })
     if (pathname === '/api/products') return json([product])
-    if (pathname === '/api/settings') return json({ delivery_fee_cents: 0, free_delivery_from_cents: null, delivery_postal_codes: ['11000'], ...(options.enabled === false ? {} : { online_payment_enabled: true }) })
+    if (pathname === '/api/settings') return json({ delivery_fee_cents: 0, free_delivery_from_cents: null, delivery_postal_codes: ['11000'], ...(options.enabled === false ? {} : { online_payment_enabled: true, online_payment_environment: options.environment || 'production' }) })
     if (pathname === '/api/delivery-options') return json({ dates: [{ value: '2026-10-26', label: 'Pondělí 26. října' }], slots: ['09:00–10:00'], postal_slots: options.postalSlots || {} })
     if (pathname === '/api/auth/me') return options.admin ? json({ user: { id: 'admin', email: 'admin@example.test', is_admin: true } }) : json({ error: 'Nepřihlášen' }, 401)
     if (pathname === '/api/orders') {
       requests.orders.push(request.postDataJSON())
       if (options.lostCreateResponse && requests.orders.length === 1) return route.abort('failed')
-      return json(order)
+      return json(options.createdOrder || order)
     }
     if (pathname === `/api/orders/${orderId}/payment`) {
       const payload = request.postDataJSON()
@@ -201,6 +201,26 @@ async function main() {
       assert.equal(await page.evaluate(id => sessionStorage.getItem(`brunch-payment-recovery-${id}`), orderId), null)
       assert.equal(requests.orders.length, 0)
     }, { payment: (route, json) => json(verified ? paid : pending) })
+
+    for (const status of ['cancelled', 'expired']) {
+      await run(browser, base, `Verified staging checkout closes its ${status} test order without prompting for payment`, async ({ page, requests }) => {
+        await review(page, base)
+        await page.locator('input[value=card]').check()
+        await page.getByText('Testovací brána Teya', { exact: false }).waitFor()
+        await page.getByRole('button', { name: /Vyzkoušet testovací platbu/ }).click()
+        await page.getByRole('heading', { name: 'Testovací platba proběhla.', exact: true }).waitFor()
+        const confirmation = page.locator('[data-checkout-step=confirmation]')
+        assert.match(await confirmation.innerText(), /TEST-BE-001/)
+        assert.match(await confirmation.innerText(), /Teya potvrdila testovací platbu/)
+        assert.doesNotMatch(await confirmation.innerText(), /Čeká na zaplacení|Objednávka byla zrušena|Lhůta pro zaplacení|dosud neověřeno|potvrdíme e-mailem/)
+        assert.equal(await confirmation.getByRole('button', { name: /Ověřit stav platby|Pokračovat k platbě/ }).count(), 0)
+        assert.equal(requests.orders.length, 1)
+        assert.equal(requests.orders[0].payment_environment, 'staging')
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('brunch-payment-recovery')), null)
+        assert.equal(await page.evaluate(id => sessionStorage.getItem(`brunch-payment-recovery-${id}`), orderId), null)
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('brunch-order-attempt')), null)
+      }, { environment: 'staging', createdOrder: { ...order, number: 'TEST-BE-001' }, payment: (route, json) => json({ ...pending, status, payment_state: 'paid' }) })
+    }
 
     await run(browser, base, 'Forged return without recovery never queries or asserts successful payment', async ({ page, requests }) => {
       await page.goto(`${base}/?payment_return=${orderId}&paid=true`)
