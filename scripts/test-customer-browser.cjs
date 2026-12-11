@@ -179,6 +179,17 @@ const invoice = { number: 'FA-TEST-1', order_number: order.number, issue_date: '
     await page.emulateMedia({ media: 'print' })
     await page.screenshot({ path: `${out}/pickup-invoice-print.png`, fullPage: true })
     await page.emulateMedia({ media: 'screen' })
+    order.payment_status = 'refunded'
+    invoice.payment_status = 'paid'
+    await page.goto(`${base}/customer/`)
+    await page.locator('#order-list .status').filter({ hasText: 'Refundováno' }).waitFor()
+    await page.getByRole('button', { name: 'Detail a možnosti', exact: true }).click()
+    await page.locator('#detail .status').filter({ hasText: 'Refundováno' }).waitFor()
+    await page.goto(`${base}/customer/?invoice=${orderId}`)
+    await page.getByText('Stav při vystavení: Zaplaceno.', { exact: true }).waitFor()
+    invoice.payment_status = 'refunded'
+    await page.reload()
+    await page.getByText('Stav při vystavení: Refundováno.', { exact: true }).waitFor()
     await page.goto(`${base}/customer/`)
     await page.getByRole('button', { name: 'Detail a možnosti', exact: true }).waitFor()
     authorized = false

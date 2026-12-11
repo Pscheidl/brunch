@@ -67,6 +67,7 @@ pub fn routes() -> Router<AppState> {
             "/api/admin/orders/{id}",
             get(admin_order).patch(update_order),
         )
+        .route("/api/admin/orders/{id}/refund", post(record_refund))
         .route(
             "/api/admin/settings",
             get(admin_settings).put(update_settings),
@@ -1502,17 +1503,13 @@ pub(crate) async fn payment_received(conn: &mut PgConnection, id: Uuid) -> ApiRe
             "Objednávka není určena k online platbě.",
         ));
     }
-    let receipt_matches: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM payment_receipts WHERE order_id=$1 AND amount_cents=$2 AND currency='CZK')",
-    )
-    .bind(id)
-    .bind(old.total_cents)
-    .fetch_one(&mut *conn)
-    .await?;
-    if !receipt_matches {
+    if !has_matching_receipt(conn, &old).await? {
         return Err(ApiError::conflict(
             "Chybí ověřený záznam platby odpovídající částce objednávky.",
         ));
+    }
+    if old.payment_status == "refunded" {
+        return Ok(());
     }
     if old.payment_status == "paid"
         && matches!(
@@ -1599,7 +1596,9 @@ fn order_summary(order: &Order) -> String {
         (_, true) => "Hotově při vyzvednutí",
         (_, false) => "Hotově při doručení",
     };
-    let total_label = if order.payment_status == "paid" {
+    let total_label = if order.payment_status == "refunded" {
+        "Celkem refundováno"
+    } else if order.payment_status == "paid" {
         "Celkem uhrazeno"
     } else if order.payment_method == "card" {
         "Celkem k úhradě online"
@@ -1744,7 +1743,10 @@ fn validate_transition(
     input: &OrderUpdate,
 ) -> ApiResult<()> {
     if !STATUSES.contains(&input.status.as_str())
-        || !matches!(input.payment_status.as_str(), "unpaid" | "paid")
+        || !matches!(
+            input.payment_status.as_str(),
+            "unpaid" | "paid" | "refunded"
+        )
     {
         return Err(ApiError::bad_request(
             "Neplatný stav objednávky nebo platby.",
@@ -1753,6 +1755,17 @@ fn validate_transition(
     if matches!(old_status, "cancelled" | "delivered" | "expired") {
         return Err(ApiError::conflict(
             "Dokončenou, zrušenou nebo vypršelou objednávku nelze měnit.",
+        ));
+    }
+    if old_payment == "refunded" || input.payment_status == "refunded" {
+        if old_payment == "refunded"
+            && input.payment_status == "refunded"
+            && (input.status == old_status || input.status == "cancelled")
+        {
+            return Ok(());
+        }
+        return Err(ApiError::conflict(
+            "Refundaci evidujte samostatně. Po vrácení platby lze objednávku pouze zrušit.",
         ));
     }
     if input.status == "expired" {
@@ -1840,12 +1853,74 @@ async fn update_order(
 ) -> ApiResult<Json<Order>> {
     let admin = auth::require_admin(&state, &headers).await?;
     let mut tx = state.pool.begin().await?;
-    let old: Order = sqlx::query_as("SELECT * FROM orders WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Objednávka neexistuje."))?;
+    let old = lock_order(&mut tx, id).await?;
     apply_order_update(&mut tx, admin.id, &old, &input).await?;
+    let order = read_order(&mut tx, id, true).await?;
+    tx.commit().await?;
+    Ok(Json(order))
+}
+
+async fn lock_order(conn: &mut PgConnection, id: Uuid) -> ApiResult<Order> {
+    sqlx::query_as("SELECT * FROM orders WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Objednávka neexistuje."))
+}
+
+async fn has_matching_receipt(conn: &mut PgConnection, order: &Order) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM payment_receipts WHERE order_id=$1 AND amount_cents=$2 AND currency='CZK')",
+    )
+    .bind(order.id)
+    .bind(order.total_cents)
+    .fetch_one(conn)
+    .await?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RefundConfirmation {
+    version: i64,
+}
+
+async fn record_refund(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(input): Json<RefundConfirmation>,
+) -> ApiResult<Json<Order>> {
+    let admin = auth::require_admin(&state, &headers).await?;
+    let mut tx = state.pool.begin().await?;
+    let old = lock_order(&mut tx, id).await?;
+    if old.version != input.version {
+        return Err(ApiError::conflict(
+            "Objednávka se mezitím změnila. Načtěte aktuální údaje.",
+        ));
+    }
+    if old.payment_status != "refunded" {
+        let online = old.payment_method == "card";
+        // A late verified online receipt can belong to a closed, still unpaid order.
+        let closed_online = online && matches!(old.status.as_str(), "expired" | "cancelled");
+        if old.number.starts_with("TEST-")
+            || (old.payment_status != "paid" && !closed_online)
+            || (online && !has_matching_receipt(&mut tx, &old).await?)
+        {
+            return Err(ApiError::conflict(
+                "Refundaci lze evidovat pouze u skutečně uhrazené objednávky.",
+            ));
+        }
+        sqlx::query("UPDATE orders SET payment_status='refunded',version=version+1,updated_at=now() WHERE id=$1")
+            .bind(id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO order_history(order_id,status,payment_status,changed_by) VALUES ($1,$2,'refunded',$3)")
+            .bind(id).bind(&old.status).bind(admin.id).execute(&mut *tx).await?;
+        if online {
+            // The original charge stays verified. Retire any late-payment review
+            // and its worker lease so a delayed result cannot reopen this order.
+            sqlx::query("UPDATE payment_attempts SET state='paid',last_error=NULL,lease_id=NULL,lease_until=NULL,checkout_url=NULL WHERE order_id=$1")
+                .bind(id).execute(&mut *tx).await?;
+        }
+    }
     let order = read_order(&mut tx, id, true).await?;
     tx.commit().await?;
     Ok(Json(order))
@@ -1947,7 +2022,10 @@ async fn apply_order_update(
         return Ok(());
     }
     if input.status == "cancelled" {
-        if old.payment_method == "card" && !crate::payments::can_cancel(conn, id).await? {
+        if old.payment_method == "card"
+            && old.payment_status != "refunded"
+            && !crate::payments::can_cancel(conn, id).await?
+        {
             return Err(ApiError::conflict(
                 "Online platba ještě může být dokončena. Objednávku lze zrušit až po ověřeném ukončení platby.",
             ));
@@ -1972,7 +2050,9 @@ async fn apply_order_update(
             (true, "delivered") => "Vyzvednuta",
             _ => status_label(&input.status),
         };
-        let payment_note = if input.payment_status == "paid" {
+        let payment_note = if input.payment_status == "refunded" {
+            "Platba byla vrácena v plné výši."
+        } else if input.payment_status == "paid" {
             "Platba byla přijata."
         } else if input.status == "cancelled" {
             "Objednávka byla zrušena. Nic neplaťte."

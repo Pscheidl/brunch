@@ -17,7 +17,7 @@ const isPickup = order => order.fulfillment_method === 'pickup'
 const fulfillmentLabel = order => isPickup(order) ? 'Osobní odběr' : 'Rozvoz'
 const orderStatusLabel = (order, status = order.status) => isPickup(order) && status === 'out_for_delivery' ? 'Připraveno k vyzvednutí' : isPickup(order) && status === 'delivered' ? 'Vyzvednuto' : statuses[status] || (status === 'preparing' ? 'Připravuje se (dřívější stav)' : status)
 const orderAddress = order => isPickup(order) && order.pickup_location ? order.pickup_location : order
-const payments = { unpaid: 'Nezaplaceno', paid: 'Zaplaceno' }
+const payments = { unpaid: 'Nezaplaceno', paid: 'Zaplaceno', refunded: 'Refundováno' }
 const onlinePaymentStates = { pending: 'Čeká na přípravu nebo ověření', ready: 'Platební brána je připravena, platba čeká', paid: 'Platba ověřena', failed: 'Platba neproběhla', expired: 'Platnost platby skončila', review: 'Vyžaduje kontrolu obsluhy' }
 const mailStates = { pending: 'Čeká na odeslání', sent: 'Odesláno', failed: 'Odeslání selhalo' }
 const routes = [['orders', 'Objednávky'], ['customer-requests', 'Žádosti zákazníků'], ['products', 'Zboží a ceny'], ['categories', 'Kategorie'], ['customers', 'Zákazníci'], ['delivery-areas', 'Oblasti rozvozu'], ['settings', 'Doprava a nastavení'], ['site-settings', 'Obecné nastavení webu'], ['teya-settings', 'Platby Teya'], ['invoice-settings', 'Fakturační údaje'], ['terms', 'Obchodní podmínky'], ['administrators', 'Administrátoři'], ['mail', 'E-maily']]
@@ -237,29 +237,35 @@ async function ordersPage() {
   const rows = data.orders.map(order => el('tr', {}, el('td', {}, bulk.checkboxes.get(order.id)), el('td', {}, el('strong', {}, order.number), el('small', {}, dateTime(order.created_at))), el('td', {}, order.name || order.email, order.name ? el('small', {}, order.email) : null), el('td', {}, order.delivery_date, el('small', {}, order.delivery_slot), el('small', {}, fulfillmentLabel(order)), el('small', {}, orderAddress(order).city)), el('td', {}, badge(orderStatusLabel(order), order.status), el('small', {}, payments[order.payment_status] || order.payment_status)), el('td', { class: 'number' }, money(order.total_cents)), el('td', {}, button('Detail', () => orderDialog(order.id), 'small'))))
   return [header('Objednávky', 'Od potvrzení až po předání zákazníkovi.', button('Obnovit', renderPage)), filter, bulk.actions, rows.length ? table(['Výběr', 'Objednávka', 'Zákazník', 'Den doručení / odběru', 'Stav', 'Celkem', 'Akce'], rows) : empty('Žádné objednávky', state.orderStatus || state.orderQuery || state.orderDeliveryDate ? 'Zkuste změnit hledání nebo filtr.' : 'Nové objednávky se zobrazí na tomto místě.'), pager(data.page, data.total, page => { state.orderPage = page; renderPage() })]
 }
+function nextOrderStatuses(order) {
+  if (['delivered', 'cancelled', 'expired'].includes(order.status)) return []
+  if (order.payment_status === 'refunded') return ['cancelled']
+  if (order.payment_method === 'card' && order.payment_status !== 'paid') {
+    return (order.online_cancellable || order.online_payment?.cancellable) ? ['cancelled'] : []
+  }
+  const next = { new: 'confirmed', confirmed: 'out_for_delivery', out_for_delivery: 'delivered' }[order.status]
+  const choices = next ? [next] : []
+  if (order.payment_status === 'unpaid') choices.push('cancelled')
+  return choices
+}
+
 function orderSelection(orders) {
   const selected = new Map()
   const checkboxes = new Map()
   const actions = el('form', { class: 'filters bulk-orders', hidden: true, onsubmit: event => saveForm(event, apply) })
-  const next = { new: 'confirmed', confirmed: 'out_for_delivery', out_for_delivery: 'delivered' }
-  const offers = order => {
-    const choices = next[order.status] ? [next[order.status]] : []
-    if (order.payment_status === 'unpaid' && (order.status in next || order.online_cancellable && order.status === 'awaiting_payment')) choices.push('cancelled')
-    return choices
-  }
   function refresh() {
     const group = [...selected.values()]
     const first = group[0]
     for (const order of orders) {
       const box = checkboxes.get(order.id)
-      box.disabled = !offers(order).length || Boolean(first && (order.status !== first.status || isPickup(order) !== isPickup(first)))
+      box.disabled = !nextOrderStatuses(order).length || Boolean(first && (order.status !== first.status || isPickup(order) !== isPickup(first)))
       box.checked = selected.has(order.id)
     }
     actions.hidden = !first
     if (!first) return
-    const choices = offers(first).filter(status => group.every(order => offers(order).includes(status)))
+    const choices = nextOrderStatuses(first).filter(status => group.every(order => nextOrderStatuses(order).includes(status)))
     const selectAll = button('Vybrat všechny ve stejném stavu na stránce', () => {
-      for (const order of orders) if (order.status === first.status && isPickup(order) === isPickup(first) && offers(order).length) selected.set(order.id, order)
+      for (const order of orders) if (order.status === first.status && isPickup(order) === isPickup(first) && nextOrderStatuses(order).length) selected.set(order.id, order)
       refresh()
     }, 'small')
     actions.replaceChildren(el('span', { role: 'status' }, `Vybráno: ${group.length} · ${fulfillmentLabel(first)} · ${orderStatusLabel(first)}`),
@@ -294,6 +300,27 @@ function orderSelection(orders) {
   return { actions, checkboxes }
 }
 
+function canRecordRefund(order) {
+  if (order.number.startsWith('TEST-') || order.payment_status === 'refunded') return false
+  if (order.payment_method !== 'card') return order.payment_status === 'paid'
+  const receipt = order.online_payment?.receipt
+  return receipt?.currency === 'CZK' && receipt.amount_cents === order.total_cents
+    && (order.payment_status === 'paid' || ['expired', 'cancelled'].includes(order.status))
+}
+
+function refundForm(order, body) {
+  return el('form', { class: 'no-print', onsubmit: event => saveForm(event, async () => {
+    if (!confirm(`Potvrzujete, že jste zákazníkovi již vrátili celou částku ${money(order.total_cents)} za objednávku ${order.number}? Tímto pouze uložíte záznam o vrácení peněz.`)) return
+    await api(`/api/admin/orders/${order.id}/refund`, { method: 'POST', body: JSON.stringify({ version: order.version }) })
+    notify('Platba byla označena jako refundovaná.')
+    if (body.isConnected && dialog.open) await orderDialog(order.id)
+    await renderPage()
+  }) }, el('h3', {}, 'Vrácení platby'), el('p', { class: 'hint' }, order.payment_method === 'card'
+    ? 'Až vrátíte celou platbu v Teya, potvrďte její vrácení také u objednávky.'
+    : 'Až zákazníkovi vrátíte celou platbu, potvrďte její vrácení také u objednávky.'),
+  el('button', { type: 'submit', class: 'button' }, 'Označit jako refundováno'))
+}
+
 async function orderDialog(id) {
   const body = openDialog('Detail objednávky')
   body.append(el('p', { class: 'loading' }, 'Načítám objednávku…'))
@@ -316,10 +343,10 @@ async function orderDialog(id) {
     if (Number.isSafeInteger(order.terms_version) && order.terms_version > 0) body.append(el('p', { class: 'hint order-origin' }, el('a', {
       href: `/obchodni-podminky/?version=${order.terms_version}`, target: '_blank', rel: 'noopener noreferrer'
     }, `Obchodní podmínky přijaté při objednání, verze ${order.terms_version}`)))
-    const sequence = ['new', 'confirmed', 'out_for_delivery', 'delivered']
     const terminal = ['delivered', 'cancelled', 'expired'].includes(order.status)
     const online = order.payment_method === 'card'
-    const awaitingPayment = online && order.payment_status !== 'paid'
+    const refunded = order.payment_status === 'refunded'
+    const awaitingPayment = online && order.payment_status === 'unpaid'
     const onlineCancellable = online && order.online_payment?.cancellable === true
     if (online && order.online_payment) {
       const payment = order.online_payment
@@ -330,28 +357,29 @@ async function orderDialog(id) {
       if (payment.expires_at) body.append(el('p', { class: 'hint' }, `Lhůta pro online platbu: ${dateTime(payment.expires_at)}.`))
       if (payment.receipt) {
         const receipt = payment.receipt
-        body.append(el('section', { class: 'note', 'aria-label': 'Přijatá online platba' }, el('h3', {}, 'Přijatá online platba'), el('p', {}, el('strong', {}, `Částka: ${money(receipt.amount_cents)}`)), el('p', {}, `Měna: ${receipt.currency}`), el('p', {}, `Transakce Teya: ${receipt.transaction_id}`), el('p', {}, `Platební relace: ${receipt.session_id}`), el('p', {}, `Ověřeno: ${dateTime(receipt.verified_at)}.`), terminal && payment.state === 'review' ? el('p', {}, 'Přijatá částka vyžaduje ruční vyřešení. Objednávka zůstává uzavřená.') : null))
+        body.append(el('section', { class: 'note', 'aria-label': 'Přijatá online platba' }, el('h3', {}, 'Přijatá online platba'), el('p', {}, el('strong', {}, `Částka: ${money(receipt.amount_cents)}`)), el('p', {}, `Měna: ${receipt.currency}`), el('p', {}, `Transakce Teya: ${receipt.transaction_id}`), el('p', {}, `Platební relace: ${receipt.session_id}`), el('p', {}, `Ověřeno: ${dateTime(receipt.verified_at)}.`), !refunded && terminal && payment.state === 'review' ? el('p', {}, 'Přijatá částka vyžaduje ruční vyřešení. Objednávka zůstává uzavřená.') : null))
       }
-      body.append(el('section', { class: 'note', role: payment.state === 'review' ? 'alert' : 'status' }, el('strong', {}, `Teya: ${onlinePaymentStates[payment.state] || 'Čeká na ověření'}`), el('p', {}, payment.checked_at ? `Poslední ověření: ${dateTime(payment.checked_at)}.` : 'Platba ještě nebyla ověřena.'), payment.state === 'review' ? el('p', {}, 'Platba vyžaduje ruční kontrolu v portálu Teya. Ověřte číslo objednávky, částku a měnu. Dokud není výsledek vyřešen, objednávku nevyřizujte a zákazníka nežádejte o další platbu.') : null, payment.last_error ? el('small', {}, `Provozní informace: ${payment.last_error}`) : null))
+      if (!refunded) body.append(el('section', { class: 'note', role: payment.state === 'review' ? 'alert' : 'status' }, el('strong', {}, `Teya: ${onlinePaymentStates[payment.state] || 'Čeká na ověření'}`), el('p', {}, payment.checked_at ? `Poslední ověření: ${dateTime(payment.checked_at)}.` : 'Platba ještě nebyla ověřena.'), payment.state === 'review' ? el('p', {}, 'Platba vyžaduje ruční kontrolu v portálu Teya. Ověřte číslo objednávky, částku a měnu. Dokud není výsledek vyřešen, objednávku nevyřizujte a zákazníka nežádejte o další platbu.') : null, payment.last_error ? el('small', {}, `Provozní informace: ${payment.last_error}`) : null))
     }
-    const allowed = [order.status]
-    if (!terminal && !awaitingPayment && sequence.includes(order.status)) allowed.push(sequence[sequence.indexOf(order.status) + 1])
-    if (!terminal && ((!online && order.payment_status !== 'paid') || onlineCancellable)) allowed.push('cancelled')
+    if (canRecordRefund(order)) body.append(refundForm(order, body))
+    const allowed = [order.status, ...nextOrderStatuses(order)]
+    const paymentChoices = Object.entries(payments).filter(([value]) => value !== 'refunded' || refunded)
     const form = el('form', { onsubmit: event => saveForm(event, async data => {
       const status = data.get('status')
       if (status === 'cancelled' && !confirm(`Opravdu zrušit objednávku ${order.number}? Rezervované kusy se vrátí na sklad.`)) return
       if (data.get('payment_status') === 'paid' && order.payment_status !== 'paid' && !confirm(`Potvrzujete přijetí platby ${money(order.total_cents)} ${order.payment_method === 'card_on_delivery' ? 'kartou' : 'v hotovosti'} za objednávku ${order.number}?`)) return
-      await api(`/api/admin/orders/${order.id}`, { method: 'PATCH', body: JSON.stringify({ status, payment_status: online ? order.payment_status : data.get('payment_status'), version: order.version }) })
+      await api(`/api/admin/orders/${order.id}`, { method: 'PATCH', body: JSON.stringify({ status, payment_status: online || refunded ? order.payment_status : data.get('payment_status'), version: order.version }) })
       notify('Objednávka byla uložena.')
       await orderDialog(order.id)
       renderPage()
-    }) }, el('h3', {}, 'Průběh objednávky'), el('div', { class: 'form-grid' }, selectField('Stav', 'status', allowed.map(key => [key, orderStatusLabel(order, key)]), order.status), selectField('Platba', 'payment_status', Object.entries(payments), order.payment_status)), el('p', { class: 'hint' }, terminal ? 'Objednávka má konečný stav a nelze ji dále měnit.' : awaitingPayment && onlineCancellable ? 'Platební brána potvrdila, že platba skončila bez zaplacení. Objednávku můžete zrušit a vrátit rezervované kusy na sklad. Platbu nelze ručně označit jako přijatou.' : awaitingPayment ? 'Čekáme na ověření online platby. Do té doby nelze objednávku přijmout, připravovat ani ručně označit jako zaplacenou. Stav aktualizujte tlačítkem Obnovit stav platby.' : online ? 'Online platba byla ověřena platební bránou. Její stav nelze měnit ručně. Změnu stavu objednávky oznámíme zákazníkovi e-mailem.' : pickup ? 'Platbu lze přijmout při vyzvednutí. Označení Vyzvednuto vyžaduje potvrzení přijetí platby. Stav Připraveno k vyzvednutí oznámíme zákazníkovi e-mailem.' : 'Platbu lze přijmout při rozvozu. Označení Doručená vyžaduje potvrzení přijetí platby. Změnu stavu oznámíme zákazníkovi e-mailem.'), el('div', { class: 'actions' }, el('button', { class: 'button primary', type: 'submit' }, 'Uložit změny')))
+    }) }, el('h3', {}, 'Průběh objednávky'), el('div', { class: 'form-grid' }, selectField('Stav', 'status', allowed.map(key => [key, orderStatusLabel(order, key)]), order.status), selectField('Platba', 'payment_status', paymentChoices, order.payment_status)), el('p', { class: 'hint' }, terminal ? 'Objednávka má konečný stav.' : refunded ? 'Celá platba je označená jako refundovaná. Objednávku můžete zrušit a vrátit rezervované kusy na sklad.' : awaitingPayment && onlineCancellable ? 'Platební brána potvrdila, že platba skončila bez zaplacení. Objednávku můžete zrušit a vrátit rezervované kusy na sklad. Platbu nelze ručně označit jako přijatou.' : awaitingPayment ? 'Čekáme na ověření online platby. Do té doby nelze objednávku přijmout, připravovat ani ručně označit jako zaplacenou. Stav aktualizujte tlačítkem Obnovit stav platby.' : online ? 'Online platba byla ověřena platební bránou. Změnu stavu objednávky oznámíme zákazníkovi e-mailem.' : pickup ? 'Platbu lze přijmout při vyzvednutí. Označení Vyzvednuto vyžaduje potvrzení přijetí platby. Stav Připraveno k vyzvednutí oznámíme zákazníkovi e-mailem.' : 'Platbu lze přijmout při rozvozu. Označení Doručená vyžaduje potvrzení přijetí platby. Změnu stavu oznámíme zákazníkovi e-mailem.'), el('div', { class: 'actions' }, el('button', { class: 'button primary', type: 'submit' }, 'Uložit změny')))
     const orderStatus = form.querySelector('[name=status]')
     const paymentStatus = form.querySelector('[name=payment_status]')
     const updatePaymentOptions = () => {
-      if (online) {
+      if (online || refunded) {
         paymentStatus.value = order.payment_status
         paymentStatus.disabled = true
+        if (refunded) form.querySelector('[type=submit]').disabled = orderStatus.value !== 'cancelled' || terminal
         return
       }
       const paidOption = paymentStatus.querySelector('option[value=paid]')
@@ -369,7 +397,7 @@ async function orderDialog(id) {
       form.querySelector('[type=submit]').disabled = true
     }
     body.append(form)
-    if (online) body.append(button('Obnovit stav platby', () => orderDialog(id)))
+    if (online && !refunded) body.append(button('Obnovit stav platby', () => orderDialog(id)))
     if (order.history?.length) body.append(el('h3', {}, 'Historie změn'), el('ol', { class: 'history' }, order.history.map(item => el('li', {}, `${orderStatusLabel(order, item.status)} · ${payments[item.payment_status] || item.payment_status}`, el('small', {}, `${dateTime(item.created_at)}${item.changed_by ? ` · ${item.changed_by}` : ''}`)))))
   } catch (error) { body.replaceChildren(errorBox(error), button('Načíst znovu', () => orderDialog(id))) }
 }

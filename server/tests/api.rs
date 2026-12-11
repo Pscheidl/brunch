@@ -3160,6 +3160,24 @@ async fn order_state_machine_payment_and_audit_history() {
         app.get(&admin, "/api/admin/orders?status=new&page=1").await["total"],
         0
     );
+    let marked = app
+        .post(
+            &admin,
+            &format!("{path}/refund"),
+            &json!({"version":detail["version"]}),
+        )
+        .await;
+    assert_eq!(marked["status"], "delivered");
+    assert_eq!(marked["payment_status"], "refunded");
+    let again = app
+        .post(
+            &admin,
+            &format!("{path}/refund"),
+            &json!({"version":marked["version"]}),
+        )
+        .await;
+    assert_eq!(again["version"], marked["version"]);
+    assert_eq!(again["history"], marked["history"]);
     let input = app
         .order(&guest, "paid@example.test", &products[0], 1)
         .await;

@@ -795,7 +795,7 @@ impl Shop {
                         }
                     });
                     self.payment_state.set(payment.payment_state.clone());
-                    if updated.order.payment_status == "paid"
+                    if !updated.order.needs_online_payment_check()
                         || (updated.order.is_test_payment() && payment.payment_state == "paid")
                     {
                         self.payment_recovery.set(None);
@@ -1064,7 +1064,7 @@ impl Shop {
             };
             match api::post::<Order>(path, &body).await {
                 Ok(order) => {
-                    let online = order.payment_method == "card" && order.payment_status != "paid";
+                    let online = order.needs_online_payment_check();
                     if online {
                         let recovery = PaymentRecovery {
                             payment_environment: body["payment_environment"]
@@ -1955,6 +1955,13 @@ fn CartDialog(shop: Shop) -> impl IntoView {
             .with(|order| order.as_ref().is_some_and(Order::is_test_payment))
     };
     let test_paid = move || test_order() && shop.payment_state.get() == "paid";
+    let refunded = move || {
+        shop.confirmation.with(|order| {
+            order
+                .as_ref()
+                .is_some_and(|order| order.payment_status == "refunded")
+        })
+    };
     let staging_card = move || {
         shop.payment.get() == "card"
             && shop
@@ -1975,7 +1982,7 @@ fn CartDialog(shop: Shop) -> impl IntoView {
                     {move ||shop.confirmation.get().filter(|_|shop.step.get()==3).map(|order|view! {<p>"Objednávka "<strong>{order.number}</strong></p>})}
                 </section>
             </Show>
-            <div class="dialog-heading"><div><p class="eyebrow">"VAŠE DOBRÁ PAUZA"</p><h2 id="cart-title" node_ref=shop.cart_title tabindex="-1">{move ||match shop.step.get() {1=>if shop.pickup.get() {"Kdy si objednávku vyzvednete?"}else{"Kam to přivezeme?"},2=>"Už jen poslední krok.",3 if test_paid()=>"Testovací platba proběhla.",3=>match shop.confirmation.get().map(|o|o.status).as_deref() {Some("awaiting_payment")=>"Čekáme na zaplacení.",Some("cancelled")=>"Objednávka byla zrušena.",Some("expired")=>"Platnost objednávky vypršela.",_=>"Objednávku jsme přijali."},_=>"Váš košík"}}</h2></div><button class="icon-button" aria-label="Zavřít košík" on:click=move |_|close_dialog(shop.cart_dialog)><Icon name="close"/></button></div>
+            <div class="dialog-heading"><div><p class="eyebrow">"VAŠE DOBRÁ PAUZA"</p><h2 id="cart-title" node_ref=shop.cart_title tabindex="-1">{move ||match shop.step.get() {1=>if shop.pickup.get() {"Kdy si objednávku vyzvednete?"}else{"Kam to přivezeme?"},2=>"Už jen poslední krok.",3 if test_paid()=>"Testovací platba proběhla.",3 if refunded()=>"Platba byla vrácena.",3=>match shop.confirmation.get().map(|o|o.status).as_deref() {Some("awaiting_payment")=>"Čekáme na zaplacení.",Some("cancelled")=>"Objednávka byla zrušena.",Some("expired")=>"Platnost objednávky vypršela.",_=>"Objednávku jsme přijali."},_=>"Váš košík"}}</h2></div><button class="icon-button" aria-label="Zavřít košík" on:click=move |_|close_dialog(shop.cart_dialog)><Icon name="close"/></button></div>
             <Show when=move ||unresolved.get() && shop.step.get()!=3>
                 <section class="api-message" role="status"><p>"U předchozí objednávky chybí potvrzení. Před změnou způsobu platby ověřte, zda ji obchod přijal."</p>
                     <button class="button secondary" type="button" disabled=move ||shop.submitting.get() on:click=move |_|{
@@ -2043,8 +2050,8 @@ fn CartDialog(shop: Shop) -> impl IntoView {
                     </section>
                     <section data-checkout-step="confirmation" hidden=move ||shop.step.get()!=3 class="checkout-confirmation" aria-label="Potvrzení objednávky">
                         <Show when=test_order fallback=move ||view!{
-                        {move ||shop.confirmation.get().map(|order|view! {<div class="confirmation-intro"><span class="confirmation-mark"><Icon name="check"/></span><p class="eyebrow">"DĚKUJEME ZA OBJEDNÁVKU"</p><h3>{if order.status=="expired" {"Lhůta pro zaplacení skončila."} else {"Dobrá pauza je na dohled."}}</h3><p>"Číslo objednávky "<strong>{order.number.clone()}</strong><br/>{match order.status.as_str() {"awaiting_payment"=>"Objednávku přijmeme po ověření platby.","cancelled"=>"Objednávka je zrušena. Podrobnosti najdete u platby.","expired"=>"Objednávka nebyla včas zaplacena a je uzavřena.",_=>"Přijetí vám potvrdíme e-mailem."}}</p></div><OrderSummary order/>})}
-                        <p class="confirmation-note">{move ||shop.confirmation.get().map(|o|if o.status=="expired" {"Tato objednávka už nebude vyřízena. Pokud jste platbu odeslali, kontaktujte obsluhu s číslem objednávky."} else if o.status=="cancelled" {"Tato objednávka byla zrušena."} else if o.payment_method=="card" {if o.payment_status=="paid" {"Platba je ověřená. Požadovaný termín ještě potvrdíme."} else {"Objednávka je uložená a čeká na ověření platby. Nevytvářejte ji znovu."}} else if o.is_pickup() {"Platíte při vyzvednutí. Požadovaný termín odběru ještě potvrdíme."} else {"Platíte až při doručení. Požadovaný termín ještě potvrdíme."})}</p><Show when=move ||shop.user.get().is_none()><button class="button secondary full-width" on:click=move |_|shop.open_account()>"Přihlásit se a zobrazit objednávky"</button><p class="field-hint">"Objednávku už máte uloženou v účtu. Přihlaste se odkazem z e-mailu a uvidíte všechny nákupy na této adrese."</p></Show>
+                        {move ||shop.confirmation.get().map(|order|view! {{(order.payment_status != "refunded").then(|| view! {<div class="confirmation-intro"><span class="confirmation-mark"><Icon name="check"/></span><p class="eyebrow">"DĚKUJEME ZA OBJEDNÁVKU"</p><h3>{if order.status=="expired" {"Lhůta pro zaplacení skončila."} else {"Dobrá pauza je na dohled."}}</h3><p>"Číslo objednávky "<strong>{order.number.clone()}</strong><br/>{match order.status.as_str() {"awaiting_payment"=>"Objednávku přijmeme po ověření platby.","cancelled"=>"Objednávka je zrušena. Podrobnosti najdete u platby.","expired"=>"Objednávka nebyla včas zaplacena a je uzavřena.",_=>"Přijetí vám potvrdíme e-mailem."}}</p></div>})}<OrderSummary order/>})}
+                        <p class="confirmation-note" hidden=refunded>{move ||shop.confirmation.get().map(|o|if o.status=="expired" {"Tato objednávka už nebude vyřízena. Pokud jste platbu odeslali, kontaktujte obsluhu s číslem objednávky."} else if o.status=="cancelled" {"Tato objednávka byla zrušena."} else if o.payment_method=="card" {if o.payment_status=="paid" {"Platba je ověřená. Požadovaný termín ještě potvrdíme."} else {"Objednávka je uložená a čeká na ověření platby. Nevytvářejte ji znovu."}} else if o.is_pickup() {"Platíte při vyzvednutí. Požadovaný termín odběru ještě potvrdíme."} else {"Platíte až při doručení. Požadovaný termín ještě potvrdíme."})}</p><Show when=move ||shop.user.get().is_none()><button class="button secondary full-width" on:click=move |_|shop.open_account()>"Přihlásit se a zobrazit objednávky"</button><p class="field-hint">"Objednávku už máte uloženou v účtu. Přihlaste se odkazem z e-mailu a uvidíte všechny nákupy na této adrese."</p></Show>
                         }>
                             <div class="confirmation-intro"><h3>{move ||shop.confirmation.get().map(|order|format!("Testovací objednávka {}", order.number))}</h3>
                                 <p>{move ||if test_paid() {"Teya potvrdila testovací platbu. Objednávka je uzavřená a rezervované zboží je opět k dispozici."} else {"Tato objednávka slouží pouze k vyzkoušení platební brány."}}</p></div>
@@ -2082,8 +2089,7 @@ fn CheckoutTerms(shop: Shop) -> impl IntoView {
 fn PaymentProgress(shop: Shop) -> impl IntoView {
     let pending = move || {
         shop.confirmation.get().is_some_and(|order| {
-            order.payment_method == "card"
-                && order.payment_status != "paid"
+            order.needs_online_payment_check()
                 && !(order.is_test_payment() && shop.payment_state.get() == "paid")
         })
     };
@@ -2122,6 +2128,7 @@ fn OrderSummary(order: Order) -> impl IntoView {
     let location = order.pickup_location.clone();
     let pickup_notes = order.notes.clone().unwrap_or_default();
     let payment = match order.payment_method.as_str() {
+        _ if order.payment_status == "refunded" => "Refundováno",
         "card" if order.payment_status == "paid" => "Online kartou · zaplaceno",
         "card" => "Online kartou · dosud neověřeno",
         "cash_on_delivery" if pickup => "Hotově při vyzvednutí",
@@ -2137,10 +2144,11 @@ fn OrderSummary(order: Order) -> impl IntoView {
 fn AccountOrder(order: Order, shop: Shop) -> impl IntoView {
     let pickup = order.is_pickup();
     let status = order.status_label();
+    let refunded = order.payment_status == "refunded";
     let address = order.clone();
     let reorder = order.clone();
     view! {
-        <article class="account-order"><details><summary><span><strong>{order.number.clone()}</strong><small>{order.delivery_date.clone()}</small></span><span class="order-status">{status}</span><strong>{money(order.total_cents)}</strong></summary><OrderSummary order=order.clone()/></details><div class="order-actions"><a class="button secondary" href=format!("/customer/#order={}",order.id)>"Doklady a změny objednávky"</a><button class="button secondary" disabled=move ||!shop.ready.get() on:click=move |_|{
+        <article class="account-order"><details><summary><span><strong>{order.number.clone()}</strong><small>{order.delivery_date.clone()}</small></span><span class="order-status">{status}{refunded.then_some(" · Refundováno")}</span><strong>{money(order.total_cents)}</strong></summary><OrderSummary order=order.clone()/></details><div class="order-actions"><a class="button secondary" href=format!("/customer/#order={}",order.id)>"Doklady a změny objednávky"</a><button class="button secondary" disabled=move ||!shop.ready.get() on:click=move |_|{
             reorder_cart(shop, &reorder);
         }>"Přidat znovu do košíku"</button><button class="text-button" hidden=pickup on:click=move |_|{shop.choose_fulfillment(false);shop.details.use_address(&address);shop.auth_message.set("Doručovací adresu jsme předvyplnili pro další objednávku.".into());}>"Použít tuto adresu"</button></div></article>
     }

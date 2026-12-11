@@ -416,6 +416,19 @@ async function main() {
       assert.equal(requests.payments.length, 2)
     }, { payment: (route, json, count) => count === 1 ? route.abort('failed') : json(paid) })
 
+    await run(browser, base, 'Refunded online order clears recovery and cannot go back to payment', async ({ page, requests }) => {
+      await seed(page, base)
+      await page.goto(`${base}/?payment_return=${orderId}`)
+      await page.getByRole('heading', { name: 'Platba byla vrácena.', exact: true }).waitFor()
+      await page.getByText('Refundováno', { exact: true }).waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Pokračovat k platbě', exact: true }).count(), 0)
+      assert.equal(await page.getByRole('button', { name: 'Ověřit stav platby', exact: true }).count(), 0)
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('brunch-payment-recovery')), null)
+      assert.equal(await page.evaluate(id => sessionStorage.getItem(`brunch-payment-recovery-${id}`), orderId), null)
+      assert.equal(requests.orders.length, 0)
+      assert.equal(requests.payments.length, 1)
+    }, { payment: (route, json) => json({ ...paid, status: 'expired', payment_status: 'refunded' }) })
+
     await run(browser, base, 'Review keeps recovery and does not offer another payment', async ({ page }) => {
       await seed(page, base)
       await page.goto(`${base}/?payment_return=${orderId}`)

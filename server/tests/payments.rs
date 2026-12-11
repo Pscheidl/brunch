@@ -1624,6 +1624,117 @@ async fn verified_receipt_survives_restart_and_is_only_exposed_in_admin_order_de
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn manual_refund_records_one_admin_action_and_never_reopens_a_payment() {
+    let (provider, provider_task) = FakeTeya::start().await;
+    let app = TestApp::new(Some(provider.config())).await;
+    let guest = app.client();
+    let customer = app.login("customer@example.test").await;
+    let admin = app.login_admin().await;
+    sqlx::query("UPDATE products SET stock=5")
+        .execute(&app.state.pool)
+        .await
+        .unwrap();
+    let input = app.order_input(&customer, "card").await;
+    let order = app
+        .post(&customer, "/api/orders", &input, StatusCode::OK)
+        .await;
+    let path = format!("/api/admin/orders/{}", order["id"].as_str().unwrap());
+    let refund = format!("{path}/refund");
+    let initial = json!({"version":order["version"]});
+    let order_id = Uuid::parse_str(order["id"].as_str().unwrap()).unwrap();
+    let invalid_total = sqlx::query("UPDATE orders SET total_cents=total_cents+1 WHERE id=$1")
+        .bind(order_id)
+        .execute(&app.state.pool)
+        .await
+        .unwrap_err();
+    assert!(
+        invalid_total
+            .as_database_error()
+            .is_some_and(|e| e.is_check_violation())
+    );
+    app.post(&guest, &refund, &initial, StatusCode::UNAUTHORIZED)
+        .await;
+    app.post(&customer, &refund, &initial, StatusCode::FORBIDDEN)
+        .await;
+    app.post(&admin, &refund, &initial, StatusCode::CONFLICT)
+        .await;
+    app.run_due().await;
+    provider.state.lock().unwrap().paid = true;
+    app.run_due().await;
+    let paid = app.get(&admin, &path).await;
+    assert_eq!(paid["payment_status"], "paid");
+    app.post(&admin, &refund, &initial, StatusCode::CONFLICT)
+        .await;
+    let body = json!({"version":paid["version"]});
+    let url = format!("{}{refund}", app.url);
+    let (first, second) = tokio::join!(
+        admin.post(&url).json(&body).send(),
+        admin.post(&url).json(&body).send()
+    );
+    let responses = [first.unwrap().status(), second.unwrap().status()];
+    assert!(responses.contains(&StatusCode::OK) && responses.contains(&StatusCode::CONFLICT));
+    let marked = app.get(&admin, &path).await;
+    assert_eq!(marked["status"], "new");
+    assert_eq!(marked["payment_status"], "refunded");
+    assert_eq!(
+        marked["online_payment"]["receipt"],
+        paid["online_payment"]["receipt"]
+    );
+    let history = marked["history"].as_array().unwrap();
+    assert_eq!(history.len(), paid["history"].as_array().unwrap().len() + 1);
+    assert_eq!(history.last().unwrap()["payment_status"], "refunded");
+    assert!(history.last().unwrap()["changed_by"].is_string());
+    assert_eq!(app.stock(&input).await, 4);
+    for (status, payment) in [
+        ("confirmed", "refunded"),
+        ("new", "unpaid"),
+        ("new", "paid"),
+    ] {
+        let response = admin
+            .patch(format!("{}{path}", app.url))
+            .json(&json!({"version":marked["version"],"payment_status":payment,"status":status}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+    let cancelled = admin
+        .patch(format!("{}{path}", app.url))
+        .json(
+            &json!({"version":marked["version"],"payment_status":"refunded","status":"cancelled"}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        cancelled.status(),
+        StatusCode::OK,
+        "{}",
+        cancelled.text().await.unwrap()
+    );
+    assert_eq!(app.stock(&input).await, 5);
+    let before = app.payment_counts().await;
+    let session = provider.session();
+    let event =
+        serde_json::to_vec(&provider.webhook(session["transaction_id"].as_str().unwrap())).unwrap();
+    assert_eq!(
+        app.webhook(&event, Some(&signature(&event))).await,
+        StatusCode::NO_CONTENT
+    );
+    app.run_due().await;
+    let final_order = app.status(&customer, &order, &input).await;
+    assert_eq!(final_order["status"], "cancelled");
+    assert_eq!(final_order["payment_status"], "refunded");
+    assert!(final_order["checkout_url"].is_null());
+    let after = app.payment_counts().await;
+    assert_eq!((after.0, after.2, after.3), (before.0, before.2, before.3));
+    assert_eq!(app.stock(&input).await, 5);
+    app.close().await;
+    provider_task.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn payment_confirmation_mail_failure_rolls_back_all_changes_and_retries_once() {
     let (provider, provider_task) = FakeTeya::start().await;
     let app = TestApp::new(Some(provider.config())).await;
@@ -1923,6 +2034,18 @@ async fn late_success_after_cancellation_records_money_for_review_without_fulfil
     );
     app.run_due().await;
     assert_eq!(app.payment_counts().await, (1, 1, before.2, before.3 + 4));
+    let marked = app
+        .post(
+            &admin,
+            &format!("/api/admin/orders/{}/refund", order["id"].as_str().unwrap()),
+            &json!({"version":detail["version"]}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(marked["payment_status"], "refunded");
+    assert_eq!(marked["status"], "cancelled");
+    assert_eq!(app.stock(&input).await, 5);
+
     app.close().await;
     provider_task.abort();
 }

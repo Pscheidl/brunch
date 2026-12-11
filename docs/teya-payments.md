@@ -8,7 +8,13 @@ Integrace používá Teya Hosted Checkout. Údaje karty zadává zákazník př�
 - `card`: `awaiting_payment`, v rozhraní „Čeká na zaplacení“. Sklad je rezervovaný, obchod zatím nedostává objednávku k vyřízení.
 - Po ověření skutečné online úhrady před koncem lhůty: `new` a `paid`, příslušný záznam v `payment_receipts`, historie a oba potvrzovací e-maily vzniknou jednou databázovou transakcí.
 
-Správce nemůže online objednávku ručně označit za zaplacenou ani posunout do přípravy bez ověřené úhrady. Uhrazenou objednávku nelze stornovat, automatické refundace nejsou implementované. Nezaplacenou online objednávku lze ručně stornovat až po ověření konečného `EXPIRED` nebo `COMPLETED/FAILED` u Teya. Sklad se při stornu vrátí jednou. Pouhé zavření prohlížeče ani návrat přes cancel URL takové ověření nenahrazují. Samostatná automatická expirace objednávky se řídí uloženou lhůtou níže.
+Správce nemůže online objednávku ručně označit za zaplacenou ani posunout do přípravy bez ověřené úhrady. Pro zrušení již uhrazené objednávky použijte níže popsaný postup. Nezaplacenou online objednávku lze ručně stornovat až po ověření konečného `EXPIRED` nebo `COMPLETED/FAILED` u Teya. Sklad se při stornu vrátí jednou. Pouhé zavření prohlížeče ani návrat přes cancel URL takové ověření nenahrazují. Samostatná automatická expirace objednávky se řídí uloženou lhůtou níže.
+
+## Evidence vrácené platby
+
+Celou online platbu nejprve vraťte přes Teya u původní transakce. Identifikátor najdete v detailu objednávky v části **Přijatá online platba**. Jakmile Teya potvrdí plnou refundaci, klikněte v detailu na **Označit jako refundováno**. Tím do historie objednávky zapíšete již provedené vrácení celé částky. Stejnou volbu lze použít i po vrácení celé platby přijaté při převzetí. Částečné vratky ponechte evidované u poskytovatele platby.
+
+Stav **Refundováno** je pro platbu konečný. Pokud chcete také zrušit otevřenou objednávku, po zaevidování refundace zvolte stav **Zrušena**. Sklad se vrátí při stornu. U doručené objednávky zůstane doručení v historii.
 
 ## Automatická kontrola a expirace objednávek
 
@@ -94,7 +100,7 @@ Detail online objednávky v administraci ukazuje stav platebního procesu, čas 
 
 Sledujte dlouho čekající objednávky, stav `review`, chyby pracovníka a dostupnost databáze. `configuration_changed` znamená, že uložená provozovna nebo prostředí neodpovídá konfiguraci. `provider_data_mismatch` znamená nesoulad autoritativních údajů. `receipt_conflict` signalizuje konflikt jedinečnosti úhrady. `create_outcome_unknown` vyžaduje dohledání relace. `order_deadline_passed` znamená, že po lhůtě už nebyla založena nová relace. `paid_expired_order` a `paid_cancelled_order` označují přijaté peníze k již uzavřené objednávce. Tyto stavy se nesmějí obcházet ruční změnou `payment_status`.
 
-Zrušená nebo expirovaná objednávka, u níž později API prokáže úhradu, má doklad o přijatých penězích uložený a přejde platebním procesem do `review`. Objednávka se automaticky znovu neotevře. Obsluha i zákazník dostanou upozornění právě jednou. Obsluha musí vyřešit peníze, případně refundaci přes Teya. Vlastní refundace a automatická synchronizace pozdějších refundací či chargebacků nejsou součástí této integrace.
+Zrušená nebo expirovaná objednávka, u níž později API prokáže úhradu, má doklad o přijatých penězích uložený a přejde platebním procesem do `review`. Objednávka se automaticky znovu neotevře. Obsluha i zákazník dostanou upozornění právě jednou. Obsluha dohledá transakci v Teya a po vrácení celé částky ručně zaznamená refundaci i u takto uzavřené objednávky.
 
 Zálohovat PostgreSQL včetně platebních tabulek a e-mailové fronty. Nemažte platební tabulky při restartu ani neobnovujte samotné objednávky bez plateb. Příjem peněz nelze bezpečně obnovit z paměti aplikace nebo ze session prohlížeče.
 

@@ -266,6 +266,10 @@ pub struct Order {
     pub items: Vec<OrderItem>,
 }
 impl Order {
+    pub fn needs_online_payment_check(&self) -> bool {
+        self.payment_method == "card"
+            && !matches!(self.payment_status.as_str(), "paid" | "refunded")
+    }
     pub fn is_test_payment(&self) -> bool {
         self.number.starts_with("TEST-") && self.payment_method == "card"
     }

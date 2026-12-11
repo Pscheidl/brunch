@@ -9,6 +9,8 @@ const date = value => new Intl.DateTimeFormat('cs-CZ', { dateStyle: 'long', time
 const datetime = value => new Intl.DateTimeFormat('cs-CZ', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Prague' }).format(new Date(value))
 const pickup = order => order.fulfillment_method === 'pickup'
 const statusLabel = (order, status = order.status) => pickup(order) && status === 'out_for_delivery' ? 'Připraveno k vyzvednutí' : pickup(order) && status === 'delivered' ? 'Vyzvednuto' : statuses[status] || status
+const orderLabel = order => order.payment_status === 'refunded' ? `${statusLabel(order)} · Refundováno` : statusLabel(order)
+const paymentStatuses = { unpaid: 'Nezaplaceno', paid: 'Zaplaceno', refunded: 'Refundováno' }
 const paymentLabel = order => ({ card: 'Online kartou', card_on_delivery: `Kartou při ${pickup(order) ? 'vyzvednutí' : 'doručení'}`, cash_on_delivery: `Hotově při ${pickup(order) ? 'vyzvednutí' : 'doručení'}` }[order.payment_method] || order.payment_method)
 function fulfillmentDetails(order) {
   const location = pickup(order) ? order.pickup_location || order : order
@@ -96,7 +98,7 @@ function timeline(order) {
   return el('ol', { class: 'timeline', 'aria-label': 'Průběh objednávky' }, steps.map((step, index) => el('li', { class: index <= position ? 'done' : '', 'aria-current': step === order.status ? 'step' : null }, statusLabel(order, step))))
 }
 function activeCard(order) {
-  return el('article', { class: 'card' }, el('div', { class: 'order-head' }, el('h3', {}, `Objednávka ${order.number}`), el('span', { class: 'status' }, statusLabel(order))),
+  return el('article', { class: 'card' }, el('div', { class: 'order-head' }, el('h3', {}, `Objednávka ${order.number}`), el('span', { class: 'status' }, orderLabel(order))),
     el('p', {}, `${date(order.delivery_date)} · ${order.delivery_slot}`),
     el('p', { class: 'muted' }, order.status === 'new' || order.status === 'awaiting_payment' ? 'Požadovaný termín čeká na potvrzení obsluhou.' : pickup(order) ? 'Termín osobního odběru je potvrzený.' : 'Termín doručení je potvrzený.'),
     fulfillmentDetails(order), timeline(order),
@@ -112,7 +114,7 @@ async function loadOrders() {
     if (generation !== state.generation || !state.user || !target.isConnected) return
     active.replaceChildren(...(data.active.length ? data.active.map(activeCard) : [el('p', { class: 'muted' }, 'Žádná objednávka nyní nečeká na doručení nebo vyzvednutí.')]))
     target.replaceChildren(...data.items.map(order => el('article', { class: 'card' },
-      el('div', { class: 'order-head' }, el('strong', {}, order.number), el('span', { class: 'status' }, statusLabel(order)), el('strong', {}, money(order.total_cents))),
+      el('div', { class: 'order-head' }, el('strong', {}, order.number), el('span', { class: 'status' }, orderLabel(order)), el('strong', {}, money(order.total_cents))),
       el('p', {}, `${date(order.delivery_date)} · ${order.delivery_slot}`), el('p', { class: 'muted' }, `${pickup(order) ? 'Osobní odběr' : 'Doručení'} · ${order.street}, ${order.city}`),
       el('div', { class: 'actions' }, button('Detail, doklad a změny', () => orderDetail(order))))))
     if (!data.items.length) target.append(el('p', {}, state.query ? 'Žádná objednávka neodpovídá hledání.' : 'Zatím nemáte žádné objednávky.'))
@@ -200,7 +202,7 @@ async function orderDetail(order) {
       api(`/api/customer/orders/${order.id}/invoice`), api(`/api/customer/orders/${order.id}/billing`), api(`/api/customer/orders/${order.id}/requests`)
     ])
     if (!body.isConnected) return
-    body.replaceChildren(el('span', { class: 'status' }, statusLabel(order)),
+    body.replaceChildren(el('span', { class: 'status' }, orderLabel(order)),
       el('p', {}, `${date(order.delivery_date)} · ${order.delivery_slot}`), fulfillmentDetails(order),
       el('p', { class: 'address-lines' }, order.notes), timeline(order),
       order.items?.length ? el('ul', { class: 'order-items' }, order.items.map(item => el('li', {}, `${item.quantity}× ${item.name} · ${money(item.total_cents)}`))) : null,
@@ -247,7 +249,7 @@ function invoiceView(invoice) {
     el('p', { class: 'invoice-total' }, `Celkem ${money(invoice.total_cents)}`),
     el('p', {}, `Způsob úhrady: ${paymentLabel(invoice)}.`),
     pickup(invoice) && invoice.pickup_location ? fulfillmentDetails(invoice) : null,
-    el('p', {}, `Stav při vystavení: ${invoice.payment_status === 'paid' ? 'Zaplaceno' : 'Nezaplaceno'}.`),
+    el('p', {}, `Stav při vystavení: ${paymentStatuses[invoice.payment_status] || invoice.payment_status}.`),
     el('div', { class: 'actions no-print' }, el('a', { class: 'button', href: '/customer/' }, 'Zpět do účtu'), button('Vytisknout / uložit PDF', () => window.print(), 'primary')))
 }
 async function start() {

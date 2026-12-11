@@ -263,7 +263,7 @@ async fn payment_status(
         .configs
         .iter()
         .any(|config| config.matches_attempt(&result.environment, &result.store_id))
-        || result.payment_status == "paid"
+        || result.payment_status != "unpaid"
         || result.payment_state != "ready"
         || result.status != "awaiting_payment"
         || result.expires_at <= Utc::now()
