@@ -79,6 +79,20 @@ impl Details {
         self.notes.set(order.notes.clone().unwrap_or_default());
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaymentActivity {
+    Idle,
+    Checking,
+    Redirecting,
+    Navigating,
+}
+
+impl PaymentActivity {
+    fn is_redirecting(self) -> bool {
+        matches!(self, Self::Redirecting | Self::Navigating)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Shop {
     pickup: RwSignal<bool>,
@@ -126,7 +140,8 @@ struct Shop {
     login_token: RwSignal<Option<String>>,
     attempt: RwSignal<Option<(String, String)>>,
     payment_recovery: RwSignal<Option<PaymentRecovery>>,
-    payment_busy: RwSignal<bool>,
+    payment_activity: RwSignal<PaymentActivity>,
+    payment_generation: RwSignal<u64>,
     payment_state: RwSignal<String>,
     payment_error: RwSignal<String>,
 }
@@ -678,17 +693,51 @@ impl Shop {
             self.check_payment(false);
         }
     }
+    fn next_payment_generation(self) -> u64 {
+        let next = self.payment_generation.get_untracked().wrapping_add(1);
+        self.payment_generation.set(next);
+        next
+    }
     fn check_payment(self, continue_to_gateway: bool) {
-        if self.payment_busy.get_untracked() || self.payment_recovery.get_untracked().is_none() {
+        let activity = self.payment_activity.get_untracked();
+        let resume_ready = continue_to_gateway
+            && activity == PaymentActivity::Checking
+            && self.payment_state.get_untracked() == "ready";
+        if (activity != PaymentActivity::Idle && !resume_ready)
+            || self.payment_recovery.get_untracked().is_none()
+        {
             return;
         }
-        self.payment_busy.set(true);
+        let generation = self.next_payment_generation();
+        self.payment_activity.set(if continue_to_gateway {
+            PaymentActivity::Redirecting
+        } else {
+            PaymentActivity::Checking
+        });
         self.payment_error.set(String::new());
-        self.poll_payment(continue_to_gateway, 0);
+        set_timeout(
+            move || {
+                if self.payment_generation.get_untracked() == generation
+                    && matches!(
+                        self.payment_activity.get_untracked(),
+                        PaymentActivity::Checking | PaymentActivity::Redirecting
+                    )
+                {
+                    self.next_payment_generation();
+                    self.payment_activity.set(PaymentActivity::Idle);
+                    self.payment_error.set("Ověření trvá déle než obvykle. Objednávka je uložená. Zkuste znovu ověřit stav platby.".into());
+                }
+            },
+            std::time::Duration::from_secs(120),
+        );
+        self.poll_payment(continue_to_gateway, generation);
     }
-    fn poll_payment(self, continue_to_gateway: bool, attempt: u8) {
+    fn poll_payment(self, continue_to_gateway: bool, generation: u64) {
+        if self.payment_generation.get_untracked() != generation {
+            return;
+        }
         let Some(recovery) = self.payment_recovery.get_untracked() else {
-            self.payment_busy.set(false);
+            self.payment_activity.set(PaymentActivity::Idle);
             return;
         };
         spawn_local(async move {
@@ -697,6 +746,9 @@ impl Shop {
                 &serde_json::json!({"idempotency_key": recovery.idempotency_key}),
             )
             .await;
+            if self.payment_generation.get_untracked() != generation {
+                return;
+            }
             if self
                 .payment_recovery
                 .get_untracked()
@@ -704,7 +756,7 @@ impl Shop {
                 .map(|r| &r.order.id)
                 != Some(&recovery.order.id)
             {
-                self.payment_busy.set(false);
+                self.payment_activity.set(PaymentActivity::Idle);
                 return;
             }
             match result {
@@ -723,7 +775,7 @@ impl Shop {
                         || (updated.order.is_test_payment() && payment.payment_state == "paid")
                     {
                         self.payment_recovery.set(None);
-                        self.payment_busy.set(false);
+                        self.payment_activity.set(PaymentActivity::Idle);
                         storage_set(
                             &format!("brunch-payment-recovery-{}", updated.order.id),
                             None,
@@ -743,40 +795,50 @@ impl Shop {
                         // A fresh checkout must get a new idempotency key, even for identical items.
                         storage_set("brunch-order-attempt", None, true);
                         self.attempt.set(None);
-                        self.payment_busy.set(false);
+                        self.payment_activity.set(PaymentActivity::Idle);
                         return;
                     }
                     if payment.payment_state == "ready" && continue_to_gateway {
-                        self.payment_busy.set(false);
                         if !persisted {
                             self.payment_error.set("Před otevřením platební brány povolte ukládání dat pro tento web. Objednávka už existuje. Potom použijte Pokračovat k platbě.".into());
-                        } else if !payment
+                        } else if payment
                             .checkout_url
                             .as_deref()
                             .is_some_and(redirect_to_payment)
                         {
-                            self.payment_error.set("Platební bránu se nepodařilo otevřít. Objednávka je uložená, zkuste znovu pokračovat k platbě.".into());
-                        }
-                        return;
-                    }
-                    if payment.payment_state == "pending"
-                        || (!continue_to_gateway && payment.payment_state == "ready")
-                    {
-                        if attempt < 59 {
+                            self.payment_activity.set(PaymentActivity::Navigating);
+                            // The browser can cancel navigation even after accepting the URL.
                             set_timeout(
-                                move || self.poll_payment(continue_to_gateway, attempt + 1),
-                                std::time::Duration::from_secs(2),
+                                move || {
+                                    if self.payment_generation.get_untracked() == generation
+                                        && self.payment_activity.get_untracked()
+                                            == PaymentActivity::Navigating
+                                    {
+                                        self.payment_activity.set(PaymentActivity::Idle);
+                                        self.payment_error.set("Platební brána se neotevřela. Pokračujte k platbě znovu.".into());
+                                    }
+                                },
+                                std::time::Duration::from_secs(12),
                             );
                             return;
+                        } else {
+                            self.payment_error.set("Platební bránu se nepodařilo otevřít. Objednávka je uložená, zkuste znovu pokračovat k platbě.".into());
                         }
-                        self.payment_error.set("Potvrzení platby zatím nedorazilo. Stav můžete znovu ověřit. Stejnou objednávku znovu nevytvářejte.".into());
+                    } else if payment.payment_state == "pending"
+                        || (!continue_to_gateway && payment.payment_state == "ready")
+                    {
+                        set_timeout(
+                            move || self.poll_payment(continue_to_gateway, generation),
+                            std::time::Duration::from_secs(2),
+                        );
+                        return;
                     }
                 }
                 Err(error) => {
                     self.payment_error.set(format!("{} Objednávka je uložená. Ověřte znovu stav platby, nevytvářejte stejnou objednávku znovu.", error.message));
                 }
             }
-            self.payment_busy.set(false);
+            self.payment_activity.set(PaymentActivity::Idle);
         });
     }
     fn submit(self) {
@@ -954,7 +1016,11 @@ impl Shop {
                     if online {
                         // An older request may have been accepted in a different environment.
                         // Let the customer review that order before opening its gateway.
-                        self.check_payment(body.payment_environment == displayed_environment);
+                        let dialog_open =
+                            self.cart_dialog.get().is_some_and(|dialog| dialog.open());
+                        self.check_payment(
+                            dialog_open && body.payment_environment == displayed_environment,
+                        );
                     }
                 }
                 Err(err) => {
@@ -1031,7 +1097,8 @@ fn Home() -> impl IntoView {
         login_token: RwSignal::new(None),
         attempt: RwSignal::new(None),
         payment_recovery: RwSignal::new(None),
-        payment_busy: RwSignal::new(false),
+        payment_activity: RwSignal::new(PaymentActivity::Idle),
+        payment_generation: RwSignal::new(0),
         payment_state: RwSignal::new("pending".into()),
         payment_error: RwSignal::new(String::new()),
     };
@@ -1056,6 +1123,13 @@ fn Home() -> impl IntoView {
         for event in ["focus", "pageshow", "visibilitychange"] {
             let listener = window_event_listener_untyped(event, move |_| {
                 shop.check_delivery_date();
+                if event == "pageshow"
+                    && shop.payment_activity.get_untracked().is_redirecting()
+                    && !shop.submitting.get_untracked()
+                {
+                    shop.payment_activity.set(PaymentActivity::Idle);
+                    shop.check_payment(false);
+                }
             });
             on_cleanup(move || listener.remove());
         }
@@ -1260,7 +1334,7 @@ fn Home() -> impl IntoView {
             <div class="header-actions"><button class="account-button" aria-label=move || if shop.user.get().is_some() {"Můj účet"} else {"Přihlásit"} on:click=move |_| shop.open_account()><Icon name="person"/><span>{move || if shop.user.get().is_some() {"Můj účet"} else {"Přihlásit"}}</span></button><button class="header-cart" on:click=move |_| shop.open_cart() aria-label=move || format!("Otevřít košík, {} kusů",catalog::quantity(&shop.cart.get()))><Icon name="bag"/><span class="cart-label">"Košík"</span><span class="cart-count">{move ||catalog::quantity(&shop.cart.get())}</span></button></div>
         </div></header>
         <main>
-            <Show when=move ||shop.payment_recovery.get().is_some()><div class="page-width api-message" role="status"><p>"Máte uloženou objednávku s online platbou. Ověřte její stav nebo pokračujte v platbě."</p><button class="button secondary" on:click=move |_|shop.resume_payment()>"Otevřít uloženou objednávku"</button></div></Show>
+            <Show when=move ||shop.payment_recovery.get().is_some() && !shop.payment_activity.get().is_redirecting()><div class="page-width api-message" role="status"><p>"Máte uloženou objednávku s online platbou. Ověřte její stav nebo pokračujte v platbě."</p><button class="button secondary" on:click=move |_|shop.resume_payment()>"Otevřít uloženou objednávku"</button></div></Show>
             <section class="hero page-width" aria-labelledby="hero-title"><div class="hero-copy"><div class="eyebrow"><span class="status-dot"></span>"Z PEKÁRNY MYSTERIUM GAUDI"</div><h1 id="hero-title">"Dobrá pauza."<br/><span>"Lepší den."</span></h1><p>"Jedinečné houstičky z pekárny Mysterium Gaudi, pečené podle originální domácí receptury. Poctivý základ našich svačin, doplněný čerstvými surovinami."</p><a class="button primary hero-cta" href="#nabidka">"Vybrat svačiny"</a></div><div class="hero-visual"><HeroPhoto shop/><span class="photo-index">"01 / DOBRÉ RÁNO"</span></div></section>
             <div class="page-width"><DeliveryPanel shop/></div>
             <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><h2 id="catalog-title">"Na co máte chuť?"</h2></div>
@@ -1729,6 +1803,10 @@ fn CheckoutStepper(shop: Shop) -> impl IntoView {
 #[component]
 fn CartDialog(shop: Shop) -> impl IntoView {
     let d = shop.details;
+    let redirecting = move || {
+        shop.payment_activity.get().is_redirecting()
+            || (shop.submitting.get() && shop.payment.get() == "card" && shop.step.get() == 2)
+    };
     let test_order = move || {
         shop.confirmation
             .with(|order| order.as_ref().is_some_and(Order::is_test_payment))
@@ -1741,7 +1819,19 @@ fn CartDialog(shop: Shop) -> impl IntoView {
                 .with(|s| s.online_payment_environment.as_deref() == Some("staging"))
     };
     view! {
-        <dialog node_ref=shop.cart_dialog class="cart-dialog checkout-dialog" aria-labelledby="cart-title">
+        <dialog node_ref=shop.cart_dialog class="cart-dialog checkout-dialog" class:opening-payment=redirecting aria-labelledby=move ||if redirecting() {"payment-redirect-title"} else {"cart-title"} on:cancel=move |_: web_sys::Event|{
+            if shop.payment_activity.get_untracked().is_redirecting() && !shop.submitting.get_untracked() {
+                shop.payment_activity.set(PaymentActivity::Idle);
+                shop.check_payment(false);
+            }
+        }>
+            <Show when=redirecting>
+                <section class="payment-redirect" data-payment-redirect="" aria-live="polite">
+                    <div class="payment-spinner" role="progressbar" aria-label="Přesměrování k platbě"></div>
+                    <h2 id="payment-redirect-title">"Přesměrováváme vás k platbě…"</h2>
+                    {move ||shop.confirmation.get().filter(|_|shop.step.get()==3).map(|order|view! {<p>"Objednávka "<strong>{order.number}</strong></p>})}
+                </section>
+            </Show>
             <div class="dialog-heading"><div><p class="eyebrow">"VAŠE DOBRÁ PAUZA"</p><h2 id="cart-title" node_ref=shop.cart_title tabindex="-1">{move ||match shop.step.get() {1=>if shop.pickup.get() {"Kdy si objednávku vyzvednete?"}else{"Kam to přivezeme?"},2=>"Už jen poslední krok.",3 if test_paid()=>"Testovací platba proběhla.",3=>match shop.confirmation.get().map(|o|o.status).as_deref() {Some("awaiting_payment")=>"Čekáme na zaplacení.",Some("cancelled")=>"Objednávka byla zrušena.",Some("expired")=>"Platnost objednávky vypršela.",_=>"Objednávku jsme přijali."},_=>"Váš košík"}}</h2></div><button class="icon-button" aria-label="Zavřít košík" on:click=move |_|close_dialog(shop.cart_dialog)><Icon name="close"/></button></div>
             <Show when={move ||shop.step.get()==3 ||catalog::quantity(&shop.cart.get())>0} fallback=move ||view! {<div class="empty-cart"><span class="empty-cart-icon"><Icon name="bag"/></span><h3>"Vaše pauza je zatím prázdná."</h3><p>"Přidejte si něco dobrého z naší nabídky."</p><Show when=move ||!shop.order_error.get().is_empty()><div class="api-message error" role="alert">{move ||shop.order_error.get()}</div></Show><button class="button primary" on:click=move |_|close_dialog(shop.cart_dialog)>"Jdu si vybrat"<Icon/></button></div>}>
                 <CheckoutStepper shop/>
@@ -1836,15 +1926,15 @@ fn PaymentProgress(shop: Shop) -> impl IntoView {
                 "expired" => "Platnost platby skončila. Pro další postup kontaktujte obsluhu s číslem objednávky.",
                 "review" => "Platbu musí ověřit obsluha. Další platbu neposílejte. Uveďte číslo objednávky při kontaktování obchodu.",
                 _ => "Připravujeme nebo ověřujeme platbu. Objednávka je uložená, její stav lze ověřit i po obnovení stránky.",
-            }}}</p>{move ||shop.confirmation.get().filter(|order|order.status == "awaiting_payment").and_then(|order|order.payment_expires_at).map(|deadline|view! {<p class="payment-deadline">"Zaplaťte nejpozději do "<strong>{payment_deadline(&deadline)}</strong>". Potom platnost objednávky vyprší."</p>})}<Show when=move ||shop.payment_busy.get()><p>"Ověřujeme stav platby…"</p></Show></div>
+            }}}</p>{move ||shop.confirmation.get().filter(|order|order.status == "awaiting_payment").and_then(|order|order.payment_expires_at).map(|deadline|view! {<p class="payment-deadline">"Zaplaťte nejpozději do "<strong>{payment_deadline(&deadline)}</strong>". Potom platnost objednávky vyprší."</p>})}<Show when=move ||shop.payment_activity.get() == PaymentActivity::Checking><p>"Ověřujeme stav platby…"</p></Show></div>
             <Show when=move ||!shop.payment_error.get().is_empty()><div class="api-message error" role="alert">{move ||shop.payment_error.get()}</div></Show>
-            <button class="button secondary full-width" disabled=move ||shop.payment_busy.get() on:click=move |_|shop.check_payment(false)>"Ověřit stav platby"</button>
+            <button class="button secondary full-width" disabled=move ||shop.payment_activity.get() == PaymentActivity::Checking on:click=move |_|shop.check_payment(false)>"Ověřit stav platby"</button>
             {move ||shop.payment_recovery.with(|saved|saved.as_ref().and_then(|r|match r.payment_environment.as_deref() {
                 Some("production") => Some("Tato objednávka používá produkční platební bránu Teya."),
                 Some("staging") => Some("Tato objednávka používá testovací platební bránu Teya."),
                 _ => None,
             })).map(|message|view! {<p class="field-hint">{message}</p>})}
-            <Show when=move ||!expired() && shop.payment_state.get()=="ready"><button class="button primary full-width" disabled=move ||shop.payment_busy.get() on:click=move |_|shop.check_payment(true)>"Pokračovat k platbě"<Icon/></button></Show>
+            <Show when=move ||!expired() && shop.payment_state.get()=="ready"><button class="button primary full-width" on:click=move |_|shop.check_payment(true)>"Pokračovat k platbě"<Icon/></button></Show>
         </Show>
     }
 }

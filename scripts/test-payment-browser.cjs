@@ -61,6 +61,7 @@ async function setup(browser, base, options = {}) {
     if (pathname === '/api/orders') {
       requests.orders.push(request.postDataJSON())
       if (options.lostCreateResponse && requests.orders.length === 1) return route.abort('failed')
+      if (options.holdOrder) await options.holdOrder
       return json(options.createdOrder || order)
     }
     if (pathname === `/api/orders/${orderId}/payment`) {
@@ -164,32 +165,75 @@ async function main() {
       await page.getByText('Vlastní adresa 5', { exact: true }).waitFor()
     })
 
-    let storedAtRedirect
+    let releaseOrder, releaseGateway
+    const holdOrder = new Promise(resolve => { releaseOrder = resolve })
+    const holdGateway = new Promise(resolve => { releaseGateway = resolve })
     await run(browser, base, 'Lost create response reuses the key, delayed checkout persists recovery before redirect', async ({ page, requests }) => {
+      let finishNavigation
+      const holdNavigation = new Promise(resolve => { finishNavigation = resolve })
       await page.route('https://checkout.teya.com/**', async route => {
+        await holdNavigation
         await route.fulfill({ contentType: 'text/html', body: '<h1>Mock Teya</h1>' })
       })
       await review(page, base)
       await page.locator('input[value=card]').check()
       await page.getByRole('button', { name: /Objednat s povinností platby/ }).click()
       await page.locator('[data-checkout-step=payment] .api-message.error').waitFor()
+      assert.equal(await page.locator('[data-payment-redirect]:visible').count(), 0)
+      await page.setViewportSize({ width: 390, height: 844 })
       await page.getByRole('button', { name: /Objednat s povinností platby/ }).click()
-      await page.getByRole('heading', { name: 'Čekáme na zaplacení.', exact: true }).waitFor()
+      const dialog = page.getByRole('dialog')
+      const panel = dialog.locator('[data-payment-redirect]')
+      await panel.waitFor()
+      await dialog.getByRole('heading', { name: 'Přesměrováváme vás k platbě…', exact: true }).waitFor()
+      const progress = panel.getByRole('progressbar', { name: 'Přesměrování k platbě' })
+      await progress.waitFor()
+      assert.equal(await progress.getAttribute('aria-valuenow'), null)
+      assert.equal(requests.payments.length, 0)
+      const bounds = await panel.boundingBox()
+      assert(bounds.x >= 0 && bounds.x + bounds.width <= 391, 'Redirect panel fits the mobile viewport')
+      const hasMotion = element => element.getAnimations({ subtree: true }).some(animation =>
+        animation.playState === 'running' && animation.effect.getTiming().iterations === Infinity)
+      assert(await panel.evaluate(hasMotion), 'The waiting state has a running animation')
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      assert.equal(await panel.evaluate(hasMotion), false, 'Reduced motion stops the looping animation')
+      releaseOrder()
+      await panel.getByText(order.number, { exact: false }).waitFor()
+      assert.equal(await dialog.locator('.confirmation-mark:visible').count(), 0)
+      assert.doesNotMatch(await dialog.innerText(), /DĚKUJEME ZA OBJEDNÁVKU|Dobrá pauza je na dohled/)
+      assert.equal(await dialog.getByRole('button', { name: /Objednat s povinností platby|Ověřit stav platby|Pokračovat k platbě|Zpátky na svačiny/ }).count(), 0)
+      const navigating = page.waitForRequest(ready.checkout_url)
+      releaseGateway()
+      await navigating
+      assert(await progress.isVisible(), 'The spinner remains visible while navigation is in flight')
+      finishNavigation()
       await page.waitForURL('https://checkout.teya.com/mock-session')
       await page.goto(base)
-      storedAtRedirect = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brunch-payment-recovery')))
+      const storedAtRedirect = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brunch-payment-recovery')))
       assert.equal(requests.orders.length, 2)
       assert.deepEqual(requests.orders[0], requests.orders[1])
       assert.equal(requests.payments.length, 3)
       assert.equal(storedAtRedirect.order.id, orderId)
       assert.equal(storedAtRedirect.idempotency_key, requests.orders[0].idempotency_key)
-    }, { lostCreateResponse: true, payment: (route, json, count) => json(count < 3 ? pending : ready) })
+    }, { lostCreateResponse: true, holdOrder, payment: async (route, json, count) => {
+      if (count < 3) return json(pending)
+      await holdGateway
+      return json(ready)
+    } })
 
     let verified = false
     await run(browser, base, 'Return URL does not prove payment, persistent status confirms it after page reload', async ({ page, requests }) => {
       await seed(page, base)
+      const gatewayRequests = []
+      await page.route('https://checkout.teya.com/**', route => {
+        gatewayRequests.push(route.request().url())
+        return route.abort()
+      })
       await page.goto(`${base}/?payment_return=${orderId}&paid=true`)
       await page.getByRole('heading', { name: 'Čekáme na zaplacení.', exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Pokračovat k platbě', exact: true }).waitFor()
+      assert.equal(await page.locator('[data-payment-redirect]:visible').count(), 0)
+      assert.equal(new URL(page.url()).origin, base)
       assert.equal(await page.getByRole('heading', { name: 'Objednávku jsme přijali.', exact: true }).count(), 0)
       assert.equal(requests.orders.length, 0)
       await page.reload()
@@ -200,7 +244,33 @@ async function main() {
       assert.equal(await page.evaluate(() => sessionStorage.getItem('brunch-payment-recovery')), null)
       assert.equal(await page.evaluate(id => sessionStorage.getItem(`brunch-payment-recovery-${id}`), orderId), null)
       assert.equal(requests.orders.length, 0)
-    }, { payment: (route, json) => json(verified ? paid : pending) })
+      assert.deepEqual(gatewayRequests, [])
+    }, { payment: (route, json) => json(verified ? paid : ready) })
+
+    await run(browser, base, 'Manual continuation from a returned checkout opens the same gateway session', async ({ page, requests }) => {
+      await page.route(ready.checkout_url, route => route.fulfill({ contentType: 'text/html', body: '<h1>Mock Teya</h1>' }))
+      await seed(page, base)
+      await page.goto(`${base}/?payment_return=${orderId}`)
+      const resume = page.getByRole('button', { name: 'Pokračovat k platbě', exact: true })
+      await resume.click()
+      await page.waitForURL(ready.checkout_url)
+      assert.equal(requests.orders.length, 0)
+      assert(requests.payments.length >= 2)
+    }, { payment: (route, json) => json(ready) })
+
+    await run(browser, base, 'Failed redirect preparation restores status controls without resubmitting the order', async ({ page, requests }) => {
+      await review(page, base)
+      await page.locator('input[value=card]').check()
+      await page.getByRole('button', { name: /Objednat s povinností platby/ }).click()
+      await page.locator('[data-checkout-step=confirmation] .api-message.error').waitFor()
+      assert.equal(await page.locator('[data-payment-redirect]:visible').count(), 0)
+      const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brunch-payment-recovery')))
+      assert.equal(saved.order.id, orderId)
+      await page.getByRole('button', { name: 'Ověřit stav platby', exact: true }).click()
+      await page.getByRole('heading', { name: 'Objednávku jsme přijali.', exact: true }).waitFor()
+      assert.equal(requests.orders.length, 1)
+      assert.equal(requests.payments.length, 3)
+    }, { payment: (route, json, count) => count === 2 ? route.abort('failed') : json(count === 1 ? pending : paid) })
 
     for (const status of ['cancelled', 'expired']) {
       await run(browser, base, `Verified staging checkout closes its ${status} test order without prompting for payment`, async ({ page, requests }) => {

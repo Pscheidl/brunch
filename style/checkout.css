@@ -93,6 +93,33 @@
 .checkout-dialog .payment-submit { font-size: 13px; }
 .payment-submit .icon { width: 17px; height: 17px; }
 
+.checkout-dialog.opening-payment > :not([data-payment-redirect]) { display: none; }
+.payment-redirect {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 32px 0;
+  text-align: center;
+}
+.payment-redirect h2 { font-size: clamp(24px, 5vw, 32px); line-height: 1.18; text-wrap: balance; }
+.payment-redirect p { color: var(--muted); font-size: 14px; }
+.payment-spinner {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border: 4px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: payment-spin 900ms linear infinite;
+}
+@keyframes payment-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .payment-spinner { animation: none; }
+}
+
 .confirmation-intro { padding: 8px 8px 27px; text-align: center; }
 .confirmation-mark { display: grid; place-items: center; width: 70px; height: 70px; margin: 0 auto 22px; border-radius: 50%; color: var(--accent); background: var(--fresh-gradient); }
 .confirmation-mark .icon { width: 32px; height: 32px; }
