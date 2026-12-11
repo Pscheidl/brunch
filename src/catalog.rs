@@ -130,7 +130,7 @@ impl Settings {
             }
             (true, true, false) => "Zaplatíte kartou online přes Teya nebo při převzetí.",
             (true, false, true) => "Zaplatíte online kartou přes Teya nebo hotově při převzetí.",
-            (true, false, false) => "Zaplatíte online kartou přes platební bránu Teya.",
+            (true, false, false) => "Zaplatíte online kartou.",
             (false, true, true) => "Při převzetí zaplatíte kartou nebo hotově.",
             (false, true, false) => "Při převzetí zaplatíte kartou.",
             (false, false, true) => "Při převzetí zaplatíte hotově.",
