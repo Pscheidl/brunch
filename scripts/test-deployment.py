@@ -399,10 +399,13 @@ class BackupWrapperTests(unittest.TestCase):
         self.assets.mkdir()
         (self.assets / "index.html").write_bytes(b"<!doctype html><title>Release</title>")
         (self.assets / "app.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+        terms = self.assets / "obchodni-podminky" / "index.html"
+        terms.parent.mkdir()
+        terms.write_bytes(b"<!doctype html><head><!--google-tag--></head>")
         self.manifest = self.base / "assets.sha256"
         self.manifest.write_text("".join(
-            hashlib.sha256(path.read_bytes()).hexdigest() + "  dist/" + path.name + "\n"
-            for path in sorted(self.assets.iterdir())))
+            hashlib.sha256(path.read_bytes()).hexdigest() + "  dist/" + path.relative_to(self.assets).as_posix() + "\n"
+            for path in sorted(self.assets.rglob("*")) if path.is_file()))
         self.bin = self.base / "bin"
         self.bin.mkdir()
         docker = self.bin / "docker"
@@ -456,7 +459,10 @@ if os.environ.get('FAKE_DOCKER_SCENARIO') == 'http-fail':
 if os.environ.get('FAKE_DOCKER_SCENARIO') == 'asset-tampered':
     sys.stdout.buffer.write(b'stale or tampered public response')
 else:
-    sys.stdout.buffer.write((pathlib.Path(os.environ['FAKE_CURL_ASSETS']) / url.path.lstrip('/')).read_bytes())
+    asset = (pathlib.Path(os.environ['FAKE_CURL_ASSETS']) / url.path.lstrip('/')).read_bytes()
+    if url.path == '/obchodni-podminky/index.html' and url.query != 'checkout=1':
+        asset = asset.replace(b'<!--google-tag-->', b'<script src="/analytics/initialize.js"></script>')
+    sys.stdout.buffer.write(asset)
 """)
         curl.chmod(0o755)
         self.environment = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
@@ -555,6 +561,7 @@ else:
         requests = [json.loads(line) for line in self.curl_log.read_text().splitlines()]
         self.assertEqual({args[-1] for args in requests}, {
             "https://snackshop.cz/index.html", "https://snackshop.cz/app.wasm",
+            "https://snackshop.cz/obchodni-podminky/index.html?checkout=1",
         })
         for args in requests:
             self.assertIn("Cache-Control: no-cache", args)

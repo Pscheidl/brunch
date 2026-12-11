@@ -50,7 +50,7 @@ health() {
 }
 
 verify_release() {
-  local brunch_manifest brunch_expected brunch_file brunch_actual
+  local brunch_manifest brunch_expected brunch_file brunch_path brunch_actual
   brunch_manifest="$(compose exec -T app cat /app/assets.sha256)"
   [[ -n "$brunch_manifest" ]] || return 1
   while read -r brunch_expected brunch_file; do
@@ -58,8 +58,13 @@ verify_release() {
       printf '%s\n' 'Invalid release asset manifest.' >&2
       return 1
     }
+    brunch_path="/${brunch_file#dist/}"
+    # The checkout view serves the original terms template without the configured Google tag.
+    if [[ "$brunch_path" == /obchodni-podminky/index.html ]]; then
+      brunch_path+='?checkout=1'
+    fi
     brunch_actual="$(curl --fail --silent --show-error --proto '=https' --max-time 30 \
-      -H 'Cache-Control: no-cache' "$brunch_public_url/${brunch_file#dist/}" | sha256sum)"
+      -H 'Cache-Control: no-cache' "$brunch_public_url$brunch_path" | sha256sum)"
     if [[ "${brunch_actual%% *}" != "$brunch_expected" ]]; then
       printf 'Public release asset differs: %s\n' "$brunch_file" >&2
       return 1
