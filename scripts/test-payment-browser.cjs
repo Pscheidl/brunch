@@ -42,7 +42,7 @@ async function setup(browser, base, options = {}) {
   await page.clock.setFixedTime(new Date('2026-10-24T08:00:00Z'))
   page.setDefaultTimeout(15000)
   page.on('pageerror', error => errors.push(error.message))
-  const requests = { orders: [], payments: [] }
+  const requests = { orders: [], verifyOnly: [], payments: [] }
   await page.route('**/api/**', async route => {
     const request = route.request()
     const pathname = new URL(request.url()).pathname
@@ -55,12 +55,21 @@ async function setup(browser, base, options = {}) {
     }
     if (pathname === '/api/terms') return json({ version: 1, title: 'Obchodní podmínky', content: '## Testovací podmínky\n\nPodmínky pro místní test.', updated_at: '2026-11-21T12:00:00Z' })
     if (pathname === '/api/products') return json([product])
-    if (pathname === '/api/settings') return json({ delivery_fee_cents: 0, free_delivery_from_cents: null, delivery_postal_codes: ['11000'], ...(options.enabled === false ? {} : { online_payment_enabled: true, online_payment_environment: options.environment || 'production' }) })
+    if (pathname === '/api/settings') return json({
+      delivery_fee_cents: 0,
+      free_delivery_from_cents: null,
+      delivery_postal_codes: ['11000'],
+      online_payment_enabled: options.enabled !== false,
+      online_payment_environment: options.environment || 'production',
+      ...options.paymentSettings
+    })
     if (pathname === '/api/delivery-options') return json({ dates: [{ value: '2026-10-26', label: 'Pondělí 26. října' }], slots: ['09:00–10:00'], postal_slots: options.postalSlots || {} })
     if (pathname === '/api/auth/me') return options.admin ? json({ user: { id: 'admin', email: 'admin@example.test', is_admin: true } }) : json({ error: 'Nepřihlášen' }, 401)
     if (pathname === '/api/orders') {
       requests.orders.push(request.postDataJSON())
+      requests.verifyOnly.push(new URL(request.url()).searchParams.get('verify_only') === 'true')
       if (options.lostCreateResponse && requests.orders.length === 1) return route.abort('failed')
+      if (options.create) return options.create(json, requests.orders.at(-1))
       if (options.holdOrder) await options.holdOrder
       return json(options.createdOrder || order)
     }
@@ -133,6 +142,98 @@ async function main() {
       assert.equal(await page.locator('input[value=card]').count(), 0)
       assert.equal(await page.locator('input[value=card_on_delivery]').count(), 1)
     }, { enabled: false })
+
+    await run(browser, base, 'Delivery with online card as the sole available method', async ({ page, requests }) => {
+      await review(page, base)
+      assert.deepEqual(await page.locator('[name=payment-method]').evaluateAll(inputs => inputs.map(input => input.value)), ['card'])
+      assert(await page.locator('input[value=card]').isChecked())
+      assert.equal(await page.locator('input[value=pickup]').count(), 0)
+      const paymentRequest = page.waitForRequest(request => new URL(request.url()).pathname === `/api/orders/${orderId}/payment`)
+      await page.getByRole('button', { name: /Objednat s povinností platby/ }).click()
+      await page.locator('[data-payment-redirect]').waitFor()
+      await paymentRequest
+      assert.equal(requests.orders.length, 1)
+      assert.equal(requests.orders[0].payment_method, 'card')
+      assert.equal(requests.orders[0].payment_environment, 'production')
+      assert.notEqual(requests.orders[0].fulfillment_method, 'pickup')
+    }, { paymentSettings: { cash_on_delivery_enabled: false, card_on_delivery_enabled: false } })
+
+    const changedSettings = { card_on_delivery_enabled: true, cash_on_delivery_enabled: true }
+    await run(browser, base, 'Checkout refreshes payment choices after a method is disabled', async ({ page, requests }) => {
+      await review(page, base)
+      await page.locator('input[value=cash_on_delivery]').check()
+      await page.getByRole('button', { name: /Objednat s povinností platby/ }).click()
+      await page.locator('input[value=cash_on_delivery]').waitFor({ state: 'detached' })
+      assert(await page.locator('input[value=card_on_delivery]').isChecked())
+      assert.equal(requests.orders.length, 1)
+      assert.equal(requests.orders[0].payment_method, 'cash_on_delivery')
+    }, { enabled: false, paymentSettings: changedSettings, create: json => {
+      changedSettings.cash_on_delivery_enabled = false
+      return json({ error: 'Platba hotově při převzetí již není dostupná.' }, 409)
+    } })
+
+    await run(browser, base, 'Changing to another enabled method after a lost response checks the original order', async ({ page, requests }) => {
+      await review(page, base)
+      const submit = page.getByRole('button', { name: /Objednat s povinností platby/ })
+      await submit.click()
+      await page.locator('[data-checkout-step=payment] .api-message.error').waitFor()
+      await page.locator('input[value=cash_on_delivery]').check()
+      await page.getByRole('button', { name: 'Ověřit původní objednávku' }).click()
+      await page.getByRole('heading', { name: 'Dobrá pauza je na dohled.' }).waitFor()
+      assert.equal(requests.orders.length, 2)
+      assert.deepEqual(requests.orders[0], requests.orders[1])
+      assert.deepEqual(requests.verifyOnly, [false, true])
+    }, { lostCreateResponse: true, createdOrder: { ...order, status: 'new', payment_method: 'card_on_delivery' } })
+
+    const closedPayments = { card_on_delivery_enabled: false, cash_on_delivery_enabled: false }
+    await run(browser, base, 'No methods blocks checkout until a method becomes available', async ({ page, requests }) => {
+      await review(page, base)
+      const submit = page.getByRole('button', { name: /Objednat s povinností platby/ })
+      const refresh = page.getByRole('button', { name: 'Obnovit možnosti platby' })
+      await refresh.waitFor()
+      assert.equal(await page.locator('[name=payment-method]').count(), 0)
+      assert(await submit.isDisabled())
+      assert.equal(requests.orders.length, 0)
+      closedPayments.cash_on_delivery_enabled = true
+      await refresh.click()
+      await page.locator('input[value=cash_on_delivery]').waitFor()
+      assert(await page.locator('input[value=cash_on_delivery]').isChecked())
+      assert.equal(await page.locator('input[value=card_on_delivery]').count(), 0)
+      assert(await submit.isEnabled())
+    }, { enabled: false, paymentSettings: closedPayments })
+
+    for (const wasCreated of [true, false]) {
+      const settings = { cash_on_delivery_enabled: true, card_on_delivery_enabled: false }
+      await run(browser, base, `Lost response after cash is disabled, original order ${wasCreated ? 'exists' : 'was rejected'}`, async ({ page, requests }) => {
+        await review(page, base)
+        const submit = page.getByRole('button', { name: /Objednat s povinností platby/ })
+        await submit.click()
+        await page.locator('[data-checkout-step=payment] .api-message.error').waitFor()
+        assert.equal(requests.orders[0].payment_method, 'cash_on_delivery')
+        settings.cash_on_delivery_enabled = false
+        settings.card_on_delivery_enabled = !wasCreated
+        await page.evaluate(() => {
+          const draft = JSON.parse(sessionStorage.getItem('brunch-checkout-draft'))
+          delete draft.payment_method
+          sessionStorage.setItem('brunch-checkout-draft', JSON.stringify(draft))
+        })
+        await page.reload()
+        await page.locator('.header-cart').click()
+        await page.getByRole('button', { name: 'Ověřit původní objednávku' }).click()
+        if (wasCreated) {
+          await page.getByRole('heading', { name: 'Dobrá pauza je na dohled.' }).waitFor()
+        } else {
+          await page.locator('input[value=card_on_delivery]').waitFor()
+          await page.getByRole('button', { name: 'Ověřit původní objednávku' }).waitFor({ state: 'hidden' })
+          assert(await page.locator('input[value=card_on_delivery]').isChecked())
+        }
+        assert.equal(requests.orders.length, 2)
+        assert.deepEqual(requests.orders[0], requests.orders[1])
+        assert.deepEqual(requests.verifyOnly, [false, true])
+      }, { enabled: false, lostCreateResponse: true, paymentSettings: settings, create: json => wasCreated
+        ? json({ ...order, status: 'new', payment_method: 'cash_on_delivery' })
+        : json({ error: 'Původní objednávka nebyla nalezena.' }, 409) })
+    }
 
     await run(browser, base, 'Picking an address fills editable fields; manual checkout works when the registry is offline', async ({ page }) => {
       await page.goto(base)

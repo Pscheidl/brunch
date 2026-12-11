@@ -1042,7 +1042,7 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         ("order_items", " - 'variant'"),
         (
             "shop_settings",
-            " - 'delivery_slots' - 'additional_order_emails' - 'banquet_minimum_quantity'",
+            " - 'delivery_slots' - 'additional_order_emails' - 'banquet_minimum_quantity' - 'card_on_delivery_enabled' - 'cash_on_delivery_enabled'",
         ),
         ("delivery_areas", " - 'delivery_slots'"),
         (
@@ -1134,6 +1134,8 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
     assert_eq!(categories, ["", "Pečivo"]);
     let defaults: (bool, bool, bool) = sqlx::query_as("SELECT (SELECT bool_and(minimum_quantity=0) FROM products), (SELECT cardinality(delivery_slots)=3 FROM shop_settings), (SELECT delivery_slots IS NULL FROM delivery_areas)").fetch_one(&pool).await.unwrap();
     assert_eq!(defaults, (true, true, true));
+    assert!(sqlx::query_scalar::<_, bool>("SELECT card_on_delivery_enabled AND cash_on_delivery_enabled FROM shop_settings WHERE id=1")
+        .fetch_one(&pool).await.unwrap());
     let banquet_defaults: (bool, i32) = sqlx::query_as("SELECT (SELECT bool_and(NOT banquet) FROM products),banquet_minimum_quantity FROM shop_settings WHERE id=1")
         .fetch_one(&pool).await.unwrap();
     assert_eq!(banquet_defaults, (true, 30));

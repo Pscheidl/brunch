@@ -234,6 +234,115 @@ async fn counts(app: &TestApp) -> Value {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
+async fn payment_on_receipt_switches_apply_to_new_delivery_and_pickup_orders() {
+    let app = TestApp::new().await;
+    let admin = app.login("admin@example.test").await;
+    let guest = app.client();
+    let pickup = enable(&app, &admin).await;
+    let fixtures = [
+        app.order_input(&guest, "delivery@example.test", None).await,
+        pickup_input(&app, &guest, &pickup["version"]).await,
+    ];
+    let path = "/api/admin/settings";
+    let mut settings = app.get(&admin, path).await;
+    let public = app.get(&guest, "/api/settings").await;
+    for field in ["card_on_delivery_enabled", "cash_on_delivery_enabled"] {
+        assert_eq!(settings[field], true);
+        assert_eq!(public[field], true);
+    }
+
+    let mut accepted = Vec::new();
+    for (card, cash) in [(true, false), (false, true), (false, false)] {
+        settings["card_on_delivery_enabled"] = json!(card);
+        settings["cash_on_delivery_enabled"] = json!(cash);
+        settings = app
+            .call(&admin, Method::PUT, path, Some(&settings), StatusCode::OK)
+            .await;
+        let public = app.get(&guest, "/api/settings").await;
+        assert_eq!(public["card_on_delivery_enabled"], card);
+        assert_eq!(public["cash_on_delivery_enabled"], cash);
+        for fixture in &fixtures {
+            for (method, enabled) in [("card_on_delivery", card), ("cash_on_delivery", cash)] {
+                let mut input = fixture.clone();
+                input["idempotency_key"] = json!(Uuid::new_v4());
+                input["payment_method"] = json!(method);
+                if enabled {
+                    let order = app.post(&guest, "/api/orders", &input).await;
+                    assert_eq!(order["payment_method"], method);
+                    accepted.push((input, order));
+                } else {
+                    let before = counts(&app).await;
+                    app.call(
+                        &guest,
+                        Method::POST,
+                        "/api/orders",
+                        Some(&input),
+                        StatusCode::CONFLICT,
+                    )
+                    .await;
+                    assert_eq!(counts(&app).await, before);
+                }
+            }
+        }
+    }
+    // Saving another setting with an older client leaves both disabled methods untouched.
+    let legacy = settings.as_object_mut().unwrap();
+    legacy.remove("card_on_delivery_enabled");
+    legacy.remove("cash_on_delivery_enabled");
+    let mut saved = app
+        .call(&admin, Method::PUT, path, Some(&settings), StatusCode::OK)
+        .await;
+    assert_eq!(saved["card_on_delivery_enabled"], false);
+    assert_eq!(saved["cash_on_delivery_enabled"], false);
+    let before = counts(&app).await;
+    let verify_path = "/api/orders?verify_only=true";
+    let mut different = accepted[0].0.clone();
+    different["name"] = json!("Jiný zákazník");
+    let mismatch = app
+        .call(
+            &guest,
+            Method::POST,
+            verify_path,
+            Some(&different),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(
+        mismatch["error"],
+        "Tento identifikátor již patří jiné objednávce."
+    );
+    for (input, order) in accepted {
+        assert_eq!(app.post(&guest, verify_path, &input).await, order);
+        assert_eq!(app.post(&guest, "/api/orders", &input).await, order);
+    }
+    assert_eq!(counts(&app).await, before);
+
+    // Re-enabling a method while an older customer is recovering their order must not create one.
+    saved["cash_on_delivery_enabled"] = json!(true);
+    app.call(&admin, Method::PUT, path, Some(&saved), StatusCode::OK)
+        .await;
+    let missing = &fixtures[0];
+    let before = counts(&app).await;
+    let response = app
+        .call(
+            &guest,
+            Method::POST,
+            verify_path,
+            Some(missing),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(response["error"], "Původní objednávka nebyla nalezena.");
+    assert_eq!(counts(&app).await, before);
+    assert_eq!(
+        app.post(&guest, "/api/orders", missing).await["payment_method"],
+        "cash_on_delivery"
+    );
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
 async fn pickup_settings_require_admin_valid_configuration_and_current_version() {
     let app = TestApp::new().await;
     let guest = app.client();

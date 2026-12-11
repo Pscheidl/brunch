@@ -3,7 +3,9 @@
 async function teyaSettingsPage() {
   const settings = await api('/api/admin/teya-settings', { cache: 'no-store' })
   return [
-    header('Platby Teya', 'Online platba kartou při objednání.', button('Obnovit', renderPage)),
+    header('Platby Teya', 'Online platba kartou při objednání.', el('div', { class: 'actions payment-settings-actions' },
+      el('a', { class: 'button', href: '#settings' }, 'Platby při převzetí a osobní odběr'),
+      button('Obnovit', renderPage))),
     teyaSettingsPanel(settings)
   ]
 }

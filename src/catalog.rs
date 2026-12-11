@@ -69,6 +69,10 @@ pub struct Settings {
     pub delivery_postal_codes: Vec<String>,
     #[serde(default)]
     pub online_payment_enabled: bool,
+    #[serde(default = "previous_handover_default")]
+    pub card_on_delivery_enabled: bool,
+    #[serde(default = "previous_handover_default")]
+    pub cash_on_delivery_enabled: bool,
     pub online_payment_environment: Option<String>,
     #[serde(default)]
     pub hero_image: String,
@@ -92,6 +96,47 @@ fn default_banquet_minimum() -> u32 {
     30
 }
 
+fn previous_handover_default() -> bool {
+    true
+}
+
+impl Settings {
+    pub fn allows_payment(&self, method: &str) -> bool {
+        match method {
+            "card" => self.online_payment_enabled,
+            "card_on_delivery" => self.card_on_delivery_enabled,
+            "cash_on_delivery" => self.cash_on_delivery_enabled,
+            _ => false,
+        }
+    }
+
+    pub fn default_payment(&self) -> &'static str {
+        ["card_on_delivery", "cash_on_delivery", "card"]
+            .into_iter()
+            .find(|method| self.allows_payment(method))
+            .unwrap_or_default()
+    }
+
+    pub fn payment_description(&self) -> &'static str {
+        match (
+            self.online_payment_enabled,
+            self.card_on_delivery_enabled,
+            self.cash_on_delivery_enabled,
+        ) {
+            (true, true, true) => {
+                "Zaplatíte online kartou přes Teya nebo při převzetí kartou či hotově."
+            }
+            (true, true, false) => "Zaplatíte kartou online přes Teya nebo při převzetí.",
+            (true, false, true) => "Zaplatíte online kartou přes Teya nebo hotově při převzetí.",
+            (true, false, false) => "Zaplatíte online kartou přes platební bránu Teya.",
+            (false, true, true) => "Při převzetí zaplatíte kartou nebo hotově.",
+            (false, true, false) => "Při převzetí zaplatíte kartou.",
+            (false, false, true) => "Při převzetí zaplatíte hotově.",
+            (false, false, false) => "Momentálně není dostupný žádný způsob platby.",
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -101,6 +146,8 @@ impl Default for Settings {
             free_delivery_from_cents: None,
             delivery_postal_codes: Vec::new(),
             online_payment_enabled: false,
+            card_on_delivery_enabled: false,
+            cash_on_delivery_enabled: false,
             online_payment_environment: None,
             hero_image: String::new(),
             hero_image_alt: String::new(),
@@ -604,6 +651,41 @@ mod tests {
         .unwrap();
         assert_eq!(settings.banquet_minimum_quantity, 30);
     }
+
+    #[test]
+    fn checkout_uses_only_available_methods_and_preserves_older_settings() {
+        let payload = serde_json::json!({
+            "delivery_fee_cents": 0, "delivery_postal_codes": []
+        });
+        let legacy: Settings = serde_json::from_value(payload.clone()).unwrap();
+        assert!(legacy.allows_payment("card_on_delivery"));
+        assert!(legacy.allows_payment("cash_on_delivery"));
+        assert!(!legacy.allows_payment("card"));
+        for online in [false, true] {
+            for card in [false, true] {
+                for cash in [false, true] {
+                    let mut payload = payload.clone();
+                    payload["online_payment_enabled"] = online.into();
+                    payload["card_on_delivery_enabled"] = card.into();
+                    payload["cash_on_delivery_enabled"] = cash.into();
+                    let settings: Settings = serde_json::from_value(payload).unwrap();
+                    assert_eq!(settings.allows_payment("card"), online);
+                    assert_eq!(settings.allows_payment("card_on_delivery"), card);
+                    assert_eq!(settings.allows_payment("cash_on_delivery"), cash);
+                    assert_eq!(
+                        settings.default_payment(),
+                        match (card, cash, online) {
+                            (true, _, _) => "card_on_delivery",
+                            (false, true, _) => "cash_on_delivery",
+                            (false, false, true) => "card",
+                            (false, false, false) => "",
+                        }
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn delivery_respects_optional_threshold_and_exact_boundary() {
         let mut settings = Settings {

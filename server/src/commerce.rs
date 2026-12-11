@@ -433,7 +433,19 @@ struct Settings {
     additional_order_emails: Option<Vec<String>>,
     delivery_slots: Option<Vec<String>>,
     banquet_minimum_quantity: Option<i32>,
+    card_on_delivery_enabled: Option<bool>,
+    cash_on_delivery_enabled: Option<bool>,
     version: i64,
+}
+
+#[derive(FromRow)]
+struct PublicCheckoutSettings {
+    delivery_fee_cents: i64,
+    free_delivery_from_cents: Option<i64>,
+    delivery_postal_codes: Vec<String>,
+    banquet_minimum_quantity: i32,
+    card_on_delivery_enabled: bool,
+    cash_on_delivery_enabled: bool,
 }
 
 async fn settings(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
@@ -446,15 +458,23 @@ async fn settings(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     {
         environment = None;
     }
-    let (delivery_fee_cents, free_delivery_from_cents, delivery_postal_codes, banquet_minimum_quantity):
-        (i64, Option<i64>, Vec<String>, i32) = sqlx::query_as(
-            "SELECT delivery_fee_cents,free_delivery_from_cents,ARRAY(SELECT postal_code FROM delivery_areas WHERE active ORDER BY postal_code) AS delivery_postal_codes,banquet_minimum_quantity FROM shop_settings WHERE id=1",
-        ).fetch_one(&state.pool).await?;
+    let checkout: PublicCheckoutSettings = sqlx::query_as(
+        "SELECT delivery_fee_cents,free_delivery_from_cents,banquet_minimum_quantity,
+                card_on_delivery_enabled,cash_on_delivery_enabled,
+                ARRAY(SELECT postal_code FROM delivery_areas WHERE active ORDER BY postal_code) AS delivery_postal_codes
+         FROM shop_settings WHERE id=1",
+    ).fetch_one(&state.pool).await?;
     let site = site_settings::read(&state.pool).await?;
     let pickup = pickup::read(&state.pool).await?;
-    Ok(Json(
-        json!({"delivery_fee_cents":delivery_fee_cents,"free_delivery_from_cents":free_delivery_from_cents,"delivery_postal_codes":delivery_postal_codes,"online_payment_enabled":environment.is_some(),"online_payment_environment":environment,"hero_image":site.hero_image,"hero_image_alt":site.hero_image_alt,"public_contact_email":site.public_contact_email,"public_contact_phone":site.public_contact_phone,"seller_name":site.seller_name,"seller_address":site.seller_address,"seller_ico":site.seller_ico,"delivery_area_label":site.delivery_area_label,"pickup":pickup,"banquet_minimum_quantity":banquet_minimum_quantity}),
-    ))
+    Ok(Json(json!({
+        "delivery_fee_cents": checkout.delivery_fee_cents, "free_delivery_from_cents": checkout.free_delivery_from_cents,
+        "delivery_postal_codes": checkout.delivery_postal_codes, "banquet_minimum_quantity": checkout.banquet_minimum_quantity,
+        "card_on_delivery_enabled": checkout.card_on_delivery_enabled, "cash_on_delivery_enabled": checkout.cash_on_delivery_enabled,
+        "online_payment_enabled": environment.is_some(), "online_payment_environment": environment,
+        "hero_image": site.hero_image, "hero_image_alt": site.hero_image_alt, "public_contact_email": site.public_contact_email,
+        "public_contact_phone": site.public_contact_phone, "seller_name": site.seller_name, "seller_address": site.seller_address,
+        "seller_ico": site.seller_ico, "delivery_area_label": site.delivery_area_label, "pickup": pickup
+    })))
 }
 
 fn normalize_postal_code(value: &str) -> ApiResult<String> {
@@ -684,9 +704,28 @@ async fn update_settings(
     if input.additional_order_emails.is_some() {
         input.additional_order_emails = Some(recipients.into_iter().skip(1).collect());
     }
-    let updated = sqlx::query_as("UPDATE shop_settings SET delivery_fee_cents=$1,free_delivery_from_cents=$2,order_email=$3,delivery_slots=COALESCE($5,delivery_slots),additional_order_emails=COALESCE($6,additional_order_emails),banquet_minimum_quantity=COALESCE($7,banquet_minimum_quantity),version=version+1,updated_at=now() WHERE id=1 AND version=$4 RETURNING *")
-        .bind(input.delivery_fee_cents).bind(input.free_delivery_from_cents).bind(input.order_email).bind(input.version).bind(input.delivery_slots).bind(input.additional_order_emails).bind(input.banquet_minimum_quantity)
-        .fetch_optional(&mut *tx).await?.ok_or_else(|| ApiError::conflict("Nastavení se mezitím změnilo. Načtěte aktuální údaje."))?;
+    let updated = sqlx::query_as(
+        "UPDATE shop_settings SET delivery_fee_cents=$1, free_delivery_from_cents=$2, order_email=$3,
+             delivery_slots=COALESCE($5, delivery_slots),
+             additional_order_emails=COALESCE($6, additional_order_emails),
+             banquet_minimum_quantity=COALESCE($7, banquet_minimum_quantity),
+             card_on_delivery_enabled=COALESCE($8, card_on_delivery_enabled),
+             cash_on_delivery_enabled=COALESCE($9, cash_on_delivery_enabled),
+             version=version+1, updated_at=now()
+         WHERE id=1 AND version=$4 RETURNING *",
+    )
+    .bind(input.delivery_fee_cents)
+    .bind(input.free_delivery_from_cents)
+    .bind(input.order_email)
+    .bind(input.version)
+    .bind(input.delivery_slots)
+    .bind(input.additional_order_emails)
+    .bind(input.banquet_minimum_quantity)
+    .bind(input.card_on_delivery_enabled)
+    .bind(input.cash_on_delivery_enabled)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| ApiError::conflict("Nastavení se mezitím změnilo. Načtěte aktuální údaje."))?;
     tx.commit().await?;
     Ok(Json(updated))
 }
@@ -1036,8 +1075,15 @@ fn delivery_fee(subtotal: i64, settings: &Settings) -> i64 {
     }
 }
 
+#[derive(Deserialize)]
+struct OrderQuery {
+    #[serde(default)]
+    verify_only: bool,
+}
+
 async fn create_order(
     State(state): State<AppState>,
+    Query(query): Query<OrderQuery>,
     headers: HeaderMap,
     peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
     Json(mut input): Json<OrderInput>,
@@ -1068,6 +1114,9 @@ async fn create_order(
         let order = read_order(&mut tx, id, false).await?;
         tx.commit().await?;
         return Ok(Json(order));
+    }
+    if query.verify_only {
+        return Err(ApiError::conflict("Původní objednávka nebyla nalezena."));
     }
     input.validate_contact()?;
     // The email identifies the customer, while only a verified session grants access.
@@ -1118,12 +1167,21 @@ async fn create_order(
     let online = input.payment_method == "card";
     if online && !crate::payments::settings::checkout_enabled(&state.config) {
         return Err(ApiError::conflict(
-            "Online platba momentálně není dostupná. Zvolte platbu při převzetí.",
+            "Online platba momentálně není dostupná.",
         ));
     }
     let settings: Settings = sqlx::query_as("SELECT * FROM shop_settings WHERE id=1 FOR SHARE")
         .fetch_one(&mut *tx)
         .await?;
+    if (input.payment_method == "card_on_delivery"
+        && settings.card_on_delivery_enabled != Some(true))
+        || (input.payment_method == "cash_on_delivery"
+            && settings.cash_on_delivery_enabled != Some(true))
+    {
+        return Err(ApiError::conflict(
+            "Zvolený způsob platby při převzetí už není dostupný.",
+        ));
+    }
     let pickup = if input.is_pickup() {
         Some(pickup::for_checkout(&mut tx, input.pickup_version).await?)
     } else {
@@ -2167,6 +2225,8 @@ mod tests {
             additional_order_emails: None,
             delivery_slots: None,
             banquet_minimum_quantity: Some(30),
+            card_on_delivery_enabled: Some(true),
+            cash_on_delivery_enabled: Some(true),
             version: 1,
         };
         assert_eq!(delivery_fee(34999, &settings), 4900);

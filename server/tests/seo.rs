@@ -204,6 +204,8 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     assert!(html.contains("/api/images/11111111-1111-4111-8111-111111111111"));
     assert!(html.contains("49,50"));
     assert!(html.contains("Konečné ceny včetně případné DPH."));
+    assert!(html.contains("<h2>Rozvoz</h2>"));
+    assert!(!html.contains("Rozvoz a osobní odběr"));
     assert!(!html.contains("Fotografie jsou ilustrační."));
     assert!(!html.to_lowercase().contains("až k vám do kanceláře"));
     assert_eq!(canonical(&html), format!("{PUBLIC_URL}/"));

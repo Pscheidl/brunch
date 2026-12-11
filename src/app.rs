@@ -630,8 +630,18 @@ impl Shop {
                         });
                     });
                     self.products.set(products);
-                    if !settings.online_payment_enabled && self.payment.get_untracked() == "card" {
-                        self.payment.set("card_on_delivery".into());
+                    let selected = self.payment.get_untracked();
+                    if !settings.allows_payment(&selected) {
+                        let replacement = settings.default_payment();
+                        self.payment.set(replacement.into());
+                        if !selected.is_empty()
+                            && !replacement.is_empty()
+                            && self.step.get_untracked() == 2
+                            && self.attempt.get_untracked().is_none()
+                            && self.order_error.get_untracked().is_empty()
+                        {
+                            self.order_error.set("Dříve zvolený způsob platby už není dostupný. Před odesláním zkontrolujte aktuální volbu.".into());
+                        }
                     }
                     if self.pickup.get_untracked() && !self.pending_attempt() {
                         let previous = self.pickup_selection.get_untracked().map(|p| p.version);
@@ -841,8 +851,41 @@ impl Shop {
             self.payment_activity.set(PaymentActivity::Idle);
         });
     }
+    fn attempt_before_payment_change(self) -> Option<(serde_json::Value, String)> {
+        if !self.ready.get() {
+            return None;
+        }
+        self.attempt.with(|saved| {
+            let (signature, key) = saved.as_ref()?;
+            if self
+                .payment_recovery
+                .with(|saved| saved.as_ref().is_some_and(|r| &r.idempotency_key == key))
+            {
+                return None;
+            }
+            let mut original: serde_json::Value = serde_json::from_str(signature).ok()?;
+            let method = original.get("payment_method")?.as_str()?;
+            if self.payment.with(|selected| selected == method)
+                && self
+                    .settings
+                    .with(|settings| settings.allows_payment(method))
+            {
+                return None;
+            }
+            original["idempotency_key"] = key.clone().into();
+            Some((original, key.clone()))
+        })
+    }
+
     fn submit(self) {
         if self.submitting.get_untracked() || !self.ready.get_untracked() {
+            return;
+        }
+        if self.attempt_before_payment_change().is_some()
+            || !self
+                .settings
+                .with_untracked(|settings| settings.allows_payment(&self.payment.get_untracked()))
+        {
             return;
         }
         if !self.terms_accepted() {
@@ -978,17 +1021,43 @@ impl Shop {
             Some(&serde_json::to_string(&(signature, &body.idempotency_key)).unwrap_or_default()),
             true,
         );
+        let open_gateway = body.payment_environment == displayed_environment;
+        self.send_order(
+            serde_json::json!(body),
+            body.idempotency_key,
+            open_gateway,
+            false,
+        );
+    }
+
+    fn send_order(
+        self,
+        body: serde_json::Value,
+        idempotency_key: String,
+        open_gateway: bool,
+        checking_original: bool,
+    ) {
+        if self.submitting.get_untracked() {
+            return;
+        }
         self.submitting.set(true);
         self.order_error.set(String::new());
         spawn_local(async move {
-            match api::post::<Order>("/api/orders", &body).await {
+            let path = if checking_original {
+                "/api/orders?verify_only=true"
+            } else {
+                "/api/orders"
+            };
+            match api::post::<Order>(path, &body).await {
                 Ok(order) => {
                     let online = order.payment_method == "card" && order.payment_status != "paid";
                     if online {
                         let recovery = PaymentRecovery {
-                            payment_environment: body.payment_environment.clone(),
+                            payment_environment: body["payment_environment"]
+                                .as_str()
+                                .map(str::to_owned),
                             order: order.clone(),
-                            idempotency_key: body.idempotency_key.clone(),
+                            idempotency_key,
                         };
                         save_payment_recovery(&recovery);
                         self.payment_recovery.set(Some(recovery));
@@ -1018,27 +1087,30 @@ impl Shop {
                         // Let the customer review that order before opening its gateway.
                         let dialog_open =
                             self.cart_dialog.get().is_some_and(|dialog| dialog.open());
-                        self.check_payment(
-                            dialog_open && body.payment_environment == displayed_environment,
-                        );
+                        self.check_payment(dialog_open && open_gateway);
                     }
                 }
                 Err(err) => {
                     if err.status == 409 {
                         self.attempt.set(None);
                         storage_set("brunch-order-attempt", None, true);
-                        if body.terms_version != self.accepted_terms.get_untracked() {
+                        if body["terms_version"].as_i64() != self.accepted_terms.get_untracked() {
                             self.accepted_terms.set(None);
                         }
                         self.order_error.set(format!("{} Zkontrolujte prosím aktualizovanou nabídku, cenu i termín a poté objednávku znovu potvrďte.",err.message));
                         self.refresh();
                         self.load_terms();
-                    } else if err.status == 400 {
+                    } else if err.status == 400 && !checking_original {
                         self.attempt.set(None);
                         storage_set("brunch-order-attempt", None, true);
                         self.order_error.set(err.message);
                         self.refresh();
                         self.load_terms();
+                    } else if checking_original {
+                        self.order_error.set(format!(
+                            "{} Zkuste ověřit původní objednávku znovu.",
+                            err.message
+                        ));
                     } else {
                         self.order_error.set(format!("{} Pokud se spojení přerušilo, opakujte stejnou objednávku tímto tlačítkem. Opakované odeslání stejné objednávky ji nevytvoří podruhé.",err.message));
                     }
@@ -1084,7 +1156,7 @@ fn Home() -> impl IntoView {
         cart_title: NodeRef::new(),
         cart_content: NodeRef::new(),
         details: Details::new(),
-        payment: RwSignal::new("card_on_delivery".into()),
+        payment: RwSignal::new(String::new()),
         submitting: RwSignal::new(false),
         order_error: RwSignal::new(String::new()),
         confirmation: RwSignal::new(None),
@@ -1175,6 +1247,13 @@ fn Home() -> impl IntoView {
             } else {
                 storage_set("brunch-checkout-draft", None, true);
             }
+        }
+        if shop.payment.get_untracked().is_empty()
+            && let Some((signature, _)) = shop.attempt.get_untracked()
+            && let Ok(original) = serde_json::from_str::<serde_json::Value>(&signature)
+            && let Some(method) = original.get("payment_method").and_then(|v| v.as_str())
+        {
+            shop.payment.set(method.to_owned());
         }
         if let Some(address) = storage_get("brunch-selected-address", true)
             .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
@@ -1356,7 +1435,7 @@ fn Home() -> impl IntoView {
                 <Show when=move ||shop.ready.get() && filtered().is_empty()><div class="empty-results"><Icon name="leaf"/><h3>"Tady je zatím prázdno."</h3><p>"Zkuste jinou kategorii nebo hledání. Nabídku průběžně doplňujeme."</p><button class="button secondary" on:click=move |_|{category.set(String::new());search.set(String::new());}>"Zobrazit celou nabídku"</button></div></Show>
                 <p class="catalog-disclaimer">"Konečné ceny včetně případné DPH."</p>
             </section>
-            <section class="how-section page-width" id="jak-to-funguje" aria-labelledby="how-title"><div class="section-heading"><div><p class="eyebrow">"PAUZA BEZ STAROSTÍ"</p><h2 id="how-title">"Vy máte svůj den. My svačinu."</h2></div></div><div class="steps-grid"><article><span class="step-number">"01"</span><h3>"Vyberte si podle chuti"</h3><p>"Slané, sladké nebo něco do misky. Složení i alergeny najdete u každé svačiny."</p></article><article><span class="step-number">"02"</span><h3>"Vyberte převzetí a termín"</h3><p>{move ||if shop.settings.get().pickup.enabled {"Zvolte doručení na adresu nebo osobní odběr. V kalendáři vyberete den a čas, který vám vyhovuje."} else {"Vyplníte adresu a kontakt pro kurýra. V kalendáři vyberete den a čas, který vám vyhovuje."}}</p></article><article><span class="step-number">"03"</span><h3>{move ||if shop.settings.get().online_payment_enabled {"Zaplaťte, jak vám to vyhovuje"} else {"Zaplaťte při převzetí"}}</h3><p>{move ||if shop.settings.get().online_payment_enabled {"Online kartou přes Teya, nebo kartou či hotově při převzetí. Objednávku s online platbou přijmeme po zaplacení."} else {"Kartou nebo hotově. Přijetí objednávky vám pošleme e-mailem, termín následně potvrdíme."}}</p></article></div></section>
+            <section class="how-section page-width" id="jak-to-funguje" aria-labelledby="how-title"><div class="section-heading"><div><p class="eyebrow">"PAUZA BEZ STAROSTÍ"</p><h2 id="how-title">"Vy máte svůj den. My svačinu."</h2></div></div><div class="steps-grid"><article><span class="step-number">"01"</span><h3>"Vyberte si podle chuti"</h3><p>"Slané, sladké nebo něco do misky. Složení i alergeny najdete u každé svačiny."</p></article><article><span class="step-number">"02"</span><h3>"Vyberte převzetí a termín"</h3><p>{move ||if shop.settings.get().pickup.enabled {"Zvolte doručení na adresu nebo osobní odběr. V kalendáři vyberete den a čas, který vám vyhovuje."} else {"Vyplníte adresu a kontakt pro kurýra. V kalendáři vyberete den a čas, který vám vyhovuje."}}</p></article><article><span class="step-number">"03"</span><h3>"Platba objednávky"</h3><p>{move ||if shop.ready.get() {shop.settings.with(Settings::payment_description)} else {"Dostupné způsoby platby se zobrazí v košíku."}}</p></article></div></section>
         </main>
         <ContactDetails shop/>
         <footer class="site-footer page-width"><Brand class="brand footer-brand"/><p>"Dobrá pauza začíná tady."</p><button class="text-button" on:click=move |_|shop.open_account()>"Můj účet a objednávky"</button><a class="terms-link" href="/obchodni-podminky/">"Obchodní podmínky"</a><a class="admin-link" href="/admin/">"Administrace"</a><span>"2026"</span></footer>
@@ -1810,9 +1889,20 @@ fn CheckoutStepper(shop: Shop) -> impl IntoView {
 #[component]
 fn CartDialog(shop: Shop) -> impl IntoView {
     let d = shop.details;
+    let unresolved = Memo::new(move |_| shop.attempt_before_payment_change().is_some());
+    let payment_available = move || {
+        !unresolved.get()
+            && shop.ready.get()
+            && shop
+                .settings
+                .with(|s| s.allows_payment(&shop.payment.get()))
+    };
     let redirecting = move || {
         shop.payment_activity.get().is_redirecting()
-            || (shop.submitting.get() && shop.payment.get() == "card" && shop.step.get() == 2)
+            || (shop.submitting.get()
+                && !unresolved.get()
+                && shop.payment.get() == "card"
+                && shop.step.get() == 2)
     };
     let test_order = move || {
         shop.confirmation
@@ -1840,6 +1930,15 @@ fn CartDialog(shop: Shop) -> impl IntoView {
                 </section>
             </Show>
             <div class="dialog-heading"><div><p class="eyebrow">"VAŠE DOBRÁ PAUZA"</p><h2 id="cart-title" node_ref=shop.cart_title tabindex="-1">{move ||match shop.step.get() {1=>if shop.pickup.get() {"Kdy si objednávku vyzvednete?"}else{"Kam to přivezeme?"},2=>"Už jen poslední krok.",3 if test_paid()=>"Testovací platba proběhla.",3=>match shop.confirmation.get().map(|o|o.status).as_deref() {Some("awaiting_payment")=>"Čekáme na zaplacení.",Some("cancelled")=>"Objednávka byla zrušena.",Some("expired")=>"Platnost objednávky vypršela.",_=>"Objednávku jsme přijali."},_=>"Váš košík"}}</h2></div><button class="icon-button" aria-label="Zavřít košík" on:click=move |_|close_dialog(shop.cart_dialog)><Icon name="close"/></button></div>
+            <Show when=move ||unresolved.get() && shop.step.get()!=3>
+                <section class="api-message" role="status"><p>"U předchozí objednávky chybí potvrzení. Před změnou způsobu platby ověřte, zda ji obchod přijal."</p>
+                    <button class="button secondary" type="button" disabled=move ||shop.submitting.get() on:click=move |_|{
+                        if let Some((original, key)) = shop.attempt_before_payment_change() {
+                            shop.send_order(original, key, false, true);
+                        }
+                    }>{move ||if shop.submitting.get() {"Ověřujeme objednávku…"} else {"Ověřit původní objednávku"}}</button>
+                </section>
+            </Show>
             <Show when={move ||shop.step.get()==3 ||catalog::quantity(&shop.cart.get())>0} fallback=move ||view! {<div class="empty-cart"><span class="empty-cart-icon"><Icon name="bag"/></span><h3>"Vaše pauza je zatím prázdná."</h3><p>"Přidejte si něco dobrého z naší nabídky."</p><Show when=move ||!shop.order_error.get().is_empty()><div class="api-message error" role="alert">{move ||shop.order_error.get()}</div></Show><button class="button primary" on:click=move |_|close_dialog(shop.cart_dialog)>"Jdu si vybrat"<Icon/></button></div>}>
                 <CheckoutStepper shop/>
                 <div class="checkout-body" node_ref=shop.cart_content>
@@ -1866,11 +1965,34 @@ fn CartDialog(shop: Shop) -> impl IntoView {
                     </section>
                     <section data-checkout-step="payment" hidden=move ||shop.step.get()!=2 aria-label="Platba a kontrola objednávky">
                         <div class="checkout-review"><div class="checkout-section-heading"><h3>"Vaše dobrá pauza"</h3><button class="text-button" disabled=move ||shop.submitting.get() type="button" on:click=move |_|shop.go(1)>"Upravit převzetí"</button></div><CheckoutAddress shop/><Show when=move ||!shop.pickup.get()><PostalAvailability shop id="review-postal-status"/></Show><CheckoutItems shop/><Show when=move ||d.billing_enabled.get()><p class="field-hint">{move ||format!("Fakturační údaje: {}, {}, IČO {}",d.billing_name.get(),d.billing_address.get(),d.billing_company_id.get())}</p></Show></div>
-                        <fieldset class="payment-options" disabled=move ||shop.submitting.get()><legend>"Jak zaplatíte?"</legend><Show when=move ||shop.settings.get().online_payment_enabled><label class="payment-option" class:selected=move ||shop.payment.get()=="card"><input type="radio" name="payment-method" value="card" prop:checked=move ||shop.payment.get()=="card" on:change=move |_|shop.payment.set("card".into())/><Icon name="card"/><span><strong>"Online kartou"</strong><small>{move ||if shop.settings.get().online_payment_environment.as_deref()==Some("staging") {"Testovací brána Teya · použijte testovací kartu"} else {"Bezpečně na platební bráně Teya"}}</small></span></label></Show><label class="payment-option" class:selected=move ||shop.payment.get()=="card_on_delivery"><input type="radio" name="payment-method" value="card_on_delivery" prop:checked=move ||shop.payment.get()=="card_on_delivery" on:change=move |_|shop.payment.set("card_on_delivery".into())/><Icon name="card"/><span><strong>{move ||if shop.pickup.get() {"Kartou při vyzvednutí"}else{"Kartou při doručení"}}</strong><small>"Přiložíte kartu nebo telefon k terminálu"</small></span></label><label class="payment-option" class:selected=move ||shop.payment.get()=="cash_on_delivery"><input type="radio" name="payment-method" value="cash_on_delivery" prop:checked=move ||shop.payment.get()=="cash_on_delivery" on:change=move |_|shop.payment.set("cash_on_delivery".into())/><Icon name="wallet"/><span><strong>{move ||if shop.pickup.get() {"Hotově při vyzvednutí"}else{"Hotově při doručení"}}</strong><small>{move ||if shop.pickup.get() {"Zaplatíte obsluze při vyzvednutí"}else{"Zaplatíte kurýrovi při převzetí"}}</small></span></label></fieldset>
+                        <fieldset class="payment-options" disabled=move ||shop.submitting.get() || !shop.ready.get() || unresolved.get()>
+                            <legend>"Jak zaplatíte?"</legend>
+                            <Show when=move ||shop.settings.with(|s|s.online_payment_enabled)>
+                                <label class="payment-option" class:selected=move ||shop.payment.get()=="card">
+                                    <input type="radio" name="payment-method" value="card" prop:checked=move ||shop.payment.get()=="card" on:change=move |_|shop.payment.set("card".into())/>
+                                    <Icon name="card"/><span><strong>"Online kartou"</strong><small>{move ||if shop.settings.get().online_payment_environment.as_deref()==Some("staging") {"Testovací brána Teya · použijte testovací kartu"} else {"Bezpečně na platební bráně Teya"}}</small></span>
+                                </label>
+                            </Show>
+                            <Show when=move ||shop.settings.with(|s|s.card_on_delivery_enabled)>
+                                <label class="payment-option" class:selected=move ||shop.payment.get()=="card_on_delivery">
+                                    <input type="radio" name="payment-method" value="card_on_delivery" prop:checked=move ||shop.payment.get()=="card_on_delivery" on:change=move |_|shop.payment.set("card_on_delivery".into())/>
+                                    <Icon name="card"/><span><strong>{move ||if shop.pickup.get() {"Kartou při vyzvednutí"}else{"Kartou při doručení"}}</strong><small>"Přiložíte kartu nebo telefon k terminálu"</small></span>
+                                </label>
+                            </Show>
+                            <Show when=move ||shop.settings.with(|s|s.cash_on_delivery_enabled)>
+                                <label class="payment-option" class:selected=move ||shop.payment.get()=="cash_on_delivery">
+                                    <input type="radio" name="payment-method" value="cash_on_delivery" prop:checked=move ||shop.payment.get()=="cash_on_delivery" on:change=move |_|shop.payment.set("cash_on_delivery".into())/>
+                                    <Icon name="wallet"/><span><strong>{move ||if shop.pickup.get() {"Hotově při vyzvednutí"}else{"Hotově při doručení"}}</strong><small>{move ||if shop.pickup.get() {"Zaplatíte obsluze při vyzvednutí"}else{"Zaplatíte kurýrovi při převzetí"}}</small></span>
+                                </label>
+                            </Show>
+                            <Show when=move ||shop.ready.get() && shop.payment.get().is_empty()>
+                                <div class="api-message" role="status"><p>"Momentálně není dostupný žádný způsob platby."</p><button type="button" class="button secondary" on:click=move |_|shop.refresh()>"Obnovit možnosti platby"</button></div>
+                            </Show>
+                        </fieldset>
                         <CartTotals shop/>
                         <Show when=move ||!shop.order_error.get().is_empty()><div class="api-message error" role="alert">{move ||shop.order_error.get()}</div></Show>
-                        <p class="field-hint checkout-order-info">{move ||if staging_card() {"Otevřete testovací platební bránu Teya. K ověření platby použijte testovací kartu."} else if shop.payment.get()=="card" {"Odesláním vytvoříte objednávku s povinností platby a přejdete na platební bránu Teya. Objednávku přijmeme až po ověření platby a potvrdíme e-mailem. Požadovaný termín ještě potvrdí obsluha."} else if shop.pickup.get() {"Odesláním vytvoříte objednávku s povinností platby při vyzvednutí. Přijetí vám potvrdíme e-mailem. Požadovaný termín odběru ještě potvrdí obsluha."} else {"Odesláním vytvoříte objednávku s povinností platby při doručení. Přijetí vám potvrdíme e-mailem. Požadovaný termín ještě potvrdí obsluha."}}</p>
-                        <CheckoutTerms shop/><button class="button primary full-width payment-submit" type="button" disabled=move ||shop.submitting.get() ||!shop.terms_accepted() ||!shop.can_fulfill() ||!shop.banquet_can_continue() ||shop.day.get().is_empty() ||shop.slot.get().is_empty() ||(shop.payment.get()=="card" && !shop.settings.get().online_payment_enabled) on:click=move |_|shop.submit()><Icon name="check"/>{move ||if shop.submitting.get() {"Odesíláme objednávku…".into()} else if staging_card() {format!("Vyzkoušet testovací platbu · {}",money(shop.total()))} else {format!("Objednat s povinností platby · {}",money(shop.total()))}}</button><button class="text-button checkout-back" type="button" disabled=move ||shop.submitting.get() on:click=move |_|shop.go(1)><Icon name="back"/>"Zpět k převzetí"</button>
+                        <p class="field-hint checkout-order-info" hidden=move ||!payment_available()>{move ||if staging_card() {"Otevřete testovací platební bránu Teya. K ověření platby použijte testovací kartu."} else if shop.payment.get()=="card" {"Odesláním vytvoříte objednávku s povinností platby a přejdete na platební bránu Teya. Objednávku přijmeme až po ověření platby a potvrdíme e-mailem. Požadovaný termín ještě potvrdí obsluha."} else if shop.pickup.get() {"Odesláním vytvoříte objednávku s povinností platby při vyzvednutí. Přijetí vám potvrdíme e-mailem. Požadovaný termín odběru ještě potvrdí obsluha."} else {"Odesláním vytvoříte objednávku s povinností platby při doručení. Přijetí vám potvrdíme e-mailem. Požadovaný termín ještě potvrdí obsluha."}}</p>
+                        <CheckoutTerms shop/><button class="button primary full-width payment-submit" type="button" disabled=move ||shop.submitting.get() ||!shop.terms_accepted() ||!shop.can_fulfill() ||!shop.banquet_can_continue() ||shop.day.get().is_empty() ||shop.slot.get().is_empty() ||!payment_available() on:click=move |_|shop.submit()><Icon name="check"/>{move ||if shop.submitting.get() {"Odesíláme objednávku…".into()} else if staging_card() {format!("Vyzkoušet testovací platbu · {}",money(shop.total()))} else {format!("Objednat s povinností platby · {}",money(shop.total()))}}</button><button class="text-button checkout-back" type="button" disabled=move ||shop.submitting.get() on:click=move |_|shop.go(1)><Icon name="back"/>"Zpět k převzetí"</button>
                     </section>
                     <section data-checkout-step="confirmation" hidden=move ||shop.step.get()!=3 class="checkout-confirmation" aria-label="Potvrzení objednávky">
                         <Show when=test_order fallback=move ||view!{
@@ -2057,6 +2179,7 @@ fn AccountDialog(shop: Shop) -> impl IntoView {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct CheckoutDraft {
+    payment_method: String,
     pickup: bool,
     pickup_selection: Option<catalog::PickupSettings>,
     saved_at: f64,
@@ -2083,6 +2206,7 @@ impl CheckoutDraft {
     fn read(shop: Shop) -> Self {
         let d = shop.details;
         Self {
+            payment_method: shop.payment.get(),
             pickup: shop.pickup.get(),
             pickup_selection: shop.pickup_selection.get(),
             saved_at: now_millis(),
@@ -2107,6 +2231,7 @@ impl CheckoutDraft {
         }
     }
     fn apply(self, shop: Shop) {
+        shop.payment.set(self.payment_method);
         shop.pickup.set(self.pickup);
         shop.pickup_selection.set(self.pickup_selection);
         let d = shop.details;

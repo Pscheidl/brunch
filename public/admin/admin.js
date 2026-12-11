@@ -692,7 +692,15 @@ async function settingsPage() {
     notice.hidden = true
     form.querySelector('[data-form-error]')?.remove()
     const recipients = orderEmailRecipients(data.get('order_email'), data.get('additional_order_emails'))
-    const payload = { delivery_fee_cents: cents(data.get('delivery_fee')), free_delivery_from_cents: cents(data.get('free_delivery_from'), true), order_email: recipients.primary, additional_order_emails: recipients.additional, delivery_slots: readDeliverySlots(data) || [], version: settings.version }
+    const payload = {
+      delivery_fee_cents: cents(data.get('delivery_fee')),
+      free_delivery_from_cents: cents(data.get('free_delivery_from'), true),
+      order_email: recipients.primary, additional_order_emails: recipients.additional,
+      delivery_slots: readDeliverySlots(data) || [],
+      card_on_delivery_enabled: data.has('card_on_delivery_enabled'),
+      cash_on_delivery_enabled: data.has('cash_on_delivery_enabled'),
+      version: settings.version
+    }
     const controls = [...form.querySelectorAll('input, textarea')]
     controls.forEach(control => { control.disabled = true })
     try {
@@ -700,10 +708,22 @@ async function settingsPage() {
       form.elements.order_email.value = settings.order_email
       form.elements.additional_order_emails.value = (settings.additional_order_emails || []).join('\n')
       form.elements.delivery_slots.value = (settings.delivery_slots || []).join('\n')
+      form.elements.card_on_delivery_enabled.checked = settings.card_on_delivery_enabled ?? true
+      form.elements.cash_on_delivery_enabled.checked = settings.cash_on_delivery_enabled ?? true
       notify('Nastavení bylo uloženo.')
     } finally { controls.forEach(control => { control.disabled = false }) }
-  }) }, el('p', { class: 'hint' }, 'Změny se použijí pro nové objednávky. Již přijaté objednávky uchovají původní dopravu a celkovou cenu.'), deliverySlotsField(settings.delivery_slots), field('Cena dopravy v Kč', 'delivery_fee', (settings.delivery_fee_cents / 100).toFixed(2), { required: true, inputmode: 'decimal' }), field('Doprava zdarma od částky v Kč', 'free_delivery_from', settings.free_delivery_from_cents === null ? '' : (settings.free_delivery_from_cents / 100).toFixed(2), { inputmode: 'decimal', hint: 'Prázdné pole vypne dopravu zdarma. Limit se vztahuje na cenu zboží.' }), field('Hlavní e-mail pro příjem objednávek', 'order_email', settings.order_email, { type: 'email', required: true, maxlength: 254, autocomplete: 'off', hint: 'Tento e-mail přijímá objednávky a zákazníkům se uvádí jako kontakt pro jejich vyřízení.' }), field('Další příjemci objednávek', 'additional_order_emails', (settings.additional_order_emails || []).join('\n'), { kind: 'textarea', rows: 4, maxlength: 10000, autocomplete: 'off', placeholder: 'kuchyne@example.com\nrozvoz@example.com', hint: 'Adresy oddělte novým řádkem, čárkou nebo středníkem. Nejvýše 20 různých příjemců včetně hlavního e-mailu.' }), el('p', { class: 'hint' }, 'Každý příjemce dostane samostatné oznámení. U platby při převzetí přijde po přijetí objednávky, u online platby po ověření úhrady. Zákazníkům se jako kontakt uvádí pouze hlavní e-mail.'), el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'button primary' }, 'Uložit nastavení')))
-  return [header('Doprava a nastavení', 'Rozvoz, osobní odběr a příjemci objednávek.', button('Obnovit', renderPage)), form, pickupSettingsForm(pickup)]
+  }) }, el('section', { class: 'handover-payments', 'aria-labelledby': 'handover-payments-title' },
+    el('h2', { id: 'handover-payments-title' }, 'Platby při převzetí'),
+    el('p', { class: 'section-note' }, 'Vyberte, jak mohou zákazníci zaplatit při doručení i při osobním odběru.'),
+    field('Povolit platbu kartou při převzetí', 'card_on_delivery_enabled', settings.card_on_delivery_enabled ?? true, { type: 'checkbox' }),
+    field('Povolit platbu v hotovosti při převzetí', 'cash_on_delivery_enabled', settings.cash_on_delivery_enabled ?? true, { type: 'checkbox' }),
+    el('a', { href: '#teya-settings' }, 'Nastavit online platby Teya')),
+  el('h2', {}, 'Rozvoz a příjemci objednávek'), el('p', { class: 'hint' }, 'Změny se použijí pro nové objednávky. Již přijaté objednávky uchovají původní dopravu a celkovou cenu.'), deliverySlotsField(settings.delivery_slots), field('Cena dopravy v Kč', 'delivery_fee', (settings.delivery_fee_cents / 100).toFixed(2), { required: true, inputmode: 'decimal' }), field('Doprava zdarma od částky v Kč', 'free_delivery_from', settings.free_delivery_from_cents === null ? '' : (settings.free_delivery_from_cents / 100).toFixed(2), { inputmode: 'decimal', hint: 'Prázdné pole vypne dopravu zdarma. Limit se vztahuje na cenu zboží.' }), field('Hlavní e-mail pro příjem objednávek', 'order_email', settings.order_email, { type: 'email', required: true, maxlength: 254, autocomplete: 'off', hint: 'Tento e-mail přijímá objednávky a zákazníkům se uvádí jako kontakt pro jejich vyřízení.' }), field('Další příjemci objednávek', 'additional_order_emails', (settings.additional_order_emails || []).join('\n'), { kind: 'textarea', rows: 4, maxlength: 10000, autocomplete: 'off', placeholder: 'kuchyne@example.com\nrozvoz@example.com', hint: 'Adresy oddělte novým řádkem, čárkou nebo středníkem. Nejvýše 20 různých příjemců včetně hlavního e-mailu.' }), el('p', { class: 'hint' }, 'Každý příjemce dostane samostatné oznámení. U platby při převzetí přijde po přijetí objednávky, u online platby po ověření úhrady. Zákazníkům se jako kontakt uvádí pouze hlavní e-mail.'), el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'button primary' }, 'Uložit nastavení')))
+  const pickupForm = pickupSettingsForm(pickup)
+  const actions = el('div', { class: 'actions payment-settings-actions' },
+    button('Nastavení osobního odběru', () => pickupForm.elements.pickup_enabled.focus()),
+    button('Obnovit', renderPage))
+  return [header('Doprava a nastavení', 'Rozvoz, osobní odběr, platby při převzetí a příjemci objednávek.', actions), form, pickupForm]
 }
 async function customersPage() {
   const data = await api(`/api/admin/customers?page=${state.customerPage}`)

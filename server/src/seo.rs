@@ -266,7 +266,13 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
     if products.is_empty() {
         html.push_str("<p>Nabídku právě připravujeme. Zkuste to prosím později.</p>");
     }
-    html.push_str("</div><p class=\"catalog-disclaimer\">Konečné ceny včetně případné DPH.</p></section><section class=\"page-width server-delivery\"><h2>Rozvoz a osobní odběr</h2><p>Vyberte si svačiny, způsob převzetí a dostupný termín. Dostupnost rozvozu ověříte při zadání adresy.</p>");
+    html.push_str("</div><p class=\"catalog-disclaimer\">Konečné ceny včetně případné DPH.</p></section><section class=\"page-width server-delivery\">");
+    if site.enabled {
+        html.push_str("<h2>Rozvoz a osobní odběr</h2>");
+    } else {
+        html.push_str("<h2>Rozvoz</h2>");
+    }
+    html.push_str("<p>Dostupnost a termín rozvozu ověříte při zadání adresy.</p>");
     if !site.delivery_area_label.is_empty() {
         let _ = write!(html, "<p>{}</p>", escape(&site.delivery_area_label));
     }

@@ -106,3 +106,10 @@
   .product-order-grid .order-price { margin-inline:9px; font-size:15px; }
   .order-card-controls { padding:5px 8px; }
 }
+
+.handover-payments { margin-bottom:24px; }
+.handover-payments .section-note { margin:8px 0 16px; }
+@media (max-width:640px) {
+  .page-head:has(.payment-settings-actions) { flex-direction:column; }
+  .payment-settings-actions { justify-content:flex-start; margin:0; }
+}

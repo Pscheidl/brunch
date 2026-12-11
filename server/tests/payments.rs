@@ -963,9 +963,24 @@ async fn on_delivery_orders_are_accepted_and_unconfigured_online_checkout_is_rej
 async fn restart_recovers_lost_create_response_and_missed_webhook_without_duplicate_payment() {
     let (provider, provider_task) = FakeTeya::start().await;
     let mut app = TestApp::new(Some(provider.config())).await;
-    sqlx::query("UPDATE shop_settings SET additional_order_emails=ARRAY['chef@example.test','dispatch@example.test']")
-        .execute(&app.state.pool).await.unwrap();
+    let admin = app.login_admin().await;
+    let mut settings = app.get(&admin, "/api/admin/settings").await;
+    settings["additional_order_emails"] = json!(["chef@example.test", "dispatch@example.test"]);
+    settings["card_on_delivery_enabled"] = json!(false);
+    settings["cash_on_delivery_enabled"] = json!(false);
+    admin
+        .put(format!("{}/api/admin/settings", app.url))
+        .json(&settings)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     let client = app.client();
+    let public = app.get(&client, "/api/settings").await;
+    assert_eq!(public["card_on_delivery_enabled"], false);
+    assert_eq!(public["cash_on_delivery_enabled"], false);
+    assert_eq!(public["online_payment_enabled"], true);
     let input = app.order_input(&client, "card").await;
     let order = app
         .post(&client, "/api/orders", &input, StatusCode::OK)

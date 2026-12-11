@@ -54,6 +54,8 @@ async function main() {
   })
   const mainEmail = () => page.getByLabel('Hlavní e-mail pro příjem objednávek', { exact: true })
   const extraEmails = () => page.getByLabel('Další příjemci objednávek', { exact: true })
+  const card = page.getByRole('checkbox', { name: 'Povolit platbu kartou při převzetí', exact: true })
+  const cash = page.getByRole('checkbox', { name: 'Povolit platbu v hotovosti při převzetí', exact: true })
   const saveButton = () => page.getByRole('button', { name: 'Uložit nastavení', exact: true })
   const save = async () => {
     const response = page.waitForResponse(item => item.url().endsWith('/api/admin/settings') && item.request().method() === 'PUT')
@@ -63,6 +65,10 @@ async function main() {
   try {
     await page.goto(`${base}/admin/#settings`)
     await page.getByRole('heading', { name: 'Doprava a nastavení', exact: true }).waitFor()
+    assert.equal(await card.isChecked(), true)
+    assert.equal(await cash.isChecked(), true)
+    await page.getByRole('button', { name: 'Nastavení osobního odběru', exact: true }).click()
+    assert.equal(await page.evaluate(() => document.activeElement.name), 'pickup_enabled')
     assert.equal(await extraEmails().inputValue(), '', 'Older settings without the new field remain editable')
     assert.equal(await mainEmail().inputValue(), 'orders@example.test')
     assert.equal(await mainEmail().getAttribute('type'), 'email')
@@ -78,6 +84,7 @@ async function main() {
     assert.equal(await page.locator('[data-form-error]').count(), 1, 'Validation replaces the previous error')
 
     await mainEmail().fill('Orders@Example.Test')
+    await cash.uncheck()
     await extraEmails().fill(' KITCHEN@example.test, delivery@example.test ; orders@EXAMPLE.test\nKITCHEN@example.test\r\n ; delivery@EXAMPLE.test ')
     holdNextSave = true
     const started = new Promise(resolve => { saveStarted = resolve })
@@ -92,15 +99,23 @@ async function main() {
     releaseSave()
     assert.equal((await pending).status(), 200)
     await page.getByText('Nastavení bylo uloženo.', { exact: true }).waitFor()
-    assert.deepEqual(saves[0], { delivery_fee_cents: 4900, free_delivery_from_cents: 100000, order_email: 'orders@example.test', additional_order_emails: ['kitchen@example.test', 'delivery@example.test'], delivery_slots: ['08:00–10:00'], version: 1 })
+    assert.deepEqual(saves[0], { delivery_fee_cents: 4900, free_delivery_from_cents: 100000, order_email: 'orders@example.test', additional_order_emails: ['kitchen@example.test', 'delivery@example.test'], delivery_slots: ['08:00–10:00'], card_on_delivery_enabled: true, cash_on_delivery_enabled: false, version: 1 })
     await page.waitForFunction(() => document.querySelector('[name=additional_order_emails]')?.value === 'kitchen@example.test\ndelivery@example.test')
     assert.equal(await mainEmail().inputValue(), 'orders@example.test', 'The primary address remains the customer contact')
+    await page.reload()
+    await page.getByRole('heading', { name: 'Platby při převzetí', exact: true }).waitFor()
+    assert.equal(await cash.isChecked(), false)
+    assert.equal(await card.isChecked(), true)
+    await card.uncheck()
+    await cash.check()
 
     const nineteen = Array.from({ length: 19 }, (_, index) => `recipient${index}@example.test`)
     await extraEmails().fill([...nineteen, 'ORDERS@example.test', nineteen[0], nineteen[1]].join('; '))
     assert.equal((await save()).status(), 200)
     await page.waitForFunction(() => document.querySelector('[name=additional_order_emails]')?.value.split('\n').length === 19)
     assert.deepEqual(saves[1].additional_order_emails, nineteen, 'Exactly twenty total unique addresses are accepted after deduplication')
+    assert.equal(saves[1].card_on_delivery_enabled, false)
+    assert.equal(saves[1].cash_on_delivery_enabled, true)
 
     await extraEmails().fill(' , ; \n')
     assert.equal((await save()).status(), 200)
