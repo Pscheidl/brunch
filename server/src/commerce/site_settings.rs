@@ -56,8 +56,7 @@ fn normalize_measurement_id(value: &str) -> ApiResult<String> {
     if id.is_empty() {
         return Ok(id);
     }
-    let suffix = id.strip_prefix("G-").unwrap_or_default();
-    if id.len() > 64 || suffix.is_empty() || !suffix.bytes().all(|c| c.is_ascii_alphanumeric()) {
+    if !crate::analytics::valid_measurement_id(&id) {
         return Err(ApiError::bad_request(
             "Zadejte měřicí ID Google Analytics ve formátu G-XXXXXXXXXX.",
         ));

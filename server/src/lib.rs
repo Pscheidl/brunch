@@ -1,4 +1,5 @@
 mod address;
+mod analytics;
 pub mod auth;
 mod client_ip;
 pub mod commerce;
@@ -108,7 +109,6 @@ async fn health(State(state): State<AppState>) -> ApiResult<Json<serde_json::Val
 }
 async fn security(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let is_api = request.uri().path().starts_with("/api/");
-    let analytics_frame = request.uri().path() == "/analytics/frame.html";
     if is_api
         && !(request.method() == Method::POST
             && request.uri().path() == "/api/payments/teya/webhook")
@@ -150,24 +150,22 @@ async fn security(State(state): State<AppState>, request: Request, next: Next) -
         }
     }
     let mut response = next.run(request).await;
+    let tagged = response
+        .extensions()
+        .get::<analytics::GoogleTag>()
+        .is_some();
     let h = response.headers_mut();
     h.insert(
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),
     );
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    let (frame_options, content_policy) = if analytics_frame {
-        (
-            "SAMEORIGIN",
-            "default-src 'none'; script-src 'self' https://www.googletagmanager.com; connect-src https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com; img-src https://www.googletagmanager.com https://*.google-analytics.com; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
-        )
+    let content_policy = if tagged {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.googletagmanager.com/gtag/js; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     } else {
-        (
-            "DENY",
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-        )
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     };
-    h.insert("x-frame-options", HeaderValue::from_static(frame_options));
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     h.insert(
         "content-security-policy",
         HeaderValue::from_static(content_policy),

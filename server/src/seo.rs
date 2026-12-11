@@ -1,6 +1,6 @@
 //! Public HTML is rendered for every visitor, including clients without JavaScript.
 //! The interactive storefront replaces it only after its data has loaded.
-use crate::{ApiError, ApiResult, AppState};
+use crate::{ApiError, ApiResult, AppState, analytics};
 use axum::{
     Router,
     extract::{RawQuery, State},
@@ -19,11 +19,12 @@ const HOME_DESCRIPTION: &str = "Poctivé houstičky z pekárny Mysterium Gaudi p
 const HEAD_START: &str = "<!--seo-head-start-->";
 const HEAD_END: &str = "<!--seo-head-end-->";
 const CONTENT: &str = "<!--server-content-->";
-const ANALYTICS_ATTRIBUTE: &str = "data-analytics-measurement-id=\"\"";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(storefront))
+        .route("/obchodni-podminky/", get(terms))
+        .route("/obchodni-podminky/index.html", get(terms))
         .route("/robots.txt", get(robots))
         .route("/sitemap.xml", get(sitemap))
 }
@@ -143,23 +144,8 @@ async fn storefront(State(state): State<AppState>, RawQuery(query): RawQuery) ->
         Ok(id) => id,
         Err(()) => return error_page(StatusCode::NOT_FOUND),
     };
-    let private_entry = url::form_urlencoded::parse(
-        query.as_deref().unwrap_or_default().as_bytes(),
-    )
-    .any(|(key, _)| {
-        matches!(
-            key.as_ref(),
-            "login_token"
-                | "signin"
-                | "payment_return"
-                | "checkout"
-                | "invite"
-                | "token"
-                | "invoice"
-        )
-    });
-    match render(&state, id, private_entry).await {
-        Ok(Some(html)) => ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response(),
+    match render(&state, id, analytics::private_entry(query.as_deref())).await {
+        Ok(Some(response)) => response,
         Ok(None) => error_page(StatusCode::NOT_FOUND),
         Err(error) => {
             tracing::error!(error = %error, "Public HTML rendering failed");
@@ -168,11 +154,35 @@ async fn storefront(State(state): State<AppState>, RawQuery(query): RawQuery) ->
     }
 }
 
+async fn terms(State(state): State<AppState>, RawQuery(query): RawQuery) -> Response {
+    let template =
+        std::path::Path::new(&state.config.dist_dir).join("obchodni-podminky/index.html");
+    let html = match tokio::fs::read_to_string(template).await {
+        Ok(html) => html,
+        Err(error) => {
+            tracing::error!(%error, "Terms template unavailable");
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    };
+    let id = if analytics::private_entry(query.as_deref()) {
+        String::new()
+    } else {
+        sqlx::query_scalar("SELECT google_analytics_measurement_id FROM site_settings WHERE id=1")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "Serving terms without analytics");
+                String::new()
+            })
+    };
+    analytics::html_response(html, &id)
+}
+
 async fn render(
     state: &AppState,
     id: Option<i64>,
     private_entry: bool,
-) -> ApiResult<Option<String>> {
+) -> ApiResult<Option<Response>> {
     let products: Vec<Product> = sqlx::query_as("SELECT id,name,description,category,weight,price_cents,ingredients,allergens,images,stock,minimum_quantity,banquet,variants FROM catalog_products WHERE active ORDER BY position")
         .fetch_all(&state.pool).await?;
     let selected = id.and_then(|id| products.iter().find(|p| p.id == id));
@@ -254,22 +264,13 @@ async fn render(
             "Chybí veřejný obsah šablony",
         ));
     }
-    let before = if private_entry || site.google_analytics_measurement_id.is_empty() {
-        before.to_owned()
+    let measurement_id = if private_entry {
+        ""
     } else {
-        before.replacen(
-            ANALYTICS_ATTRIBUTE,
-            &format!(
-                "data-analytics-measurement-id=\"{}\"",
-                escape(&site.google_analytics_measurement_id)
-            ),
-            1,
-        )
+        &site.google_analytics_measurement_id
     };
-    Ok(Some(format!(
-        "{before}{head}{}",
-        after.replacen(CONTENT, &content, 1)
-    )))
+    let html = format!("{before}{head}{}", after.replacen(CONTENT, &content, 1));
+    Ok(Some(analytics::html_response(html, measurement_id)))
 }
 
 fn public_content(products: &[Product], selected: Option<&Product>, site: &Site) -> String {

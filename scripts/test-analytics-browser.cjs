@@ -10,13 +10,14 @@ assert(['http:', 'https:'].includes(target.protocol) && ['localhost', '127.0.0.1
 const base = target.origin
 const id = 'G-TEST123456'
 const marker = 'private-fixture-value'
-const frameUrl = base + '/analytics/frame.html'
+const tagUrl = 'https://www.googletagmanager.com/gtag/js?id=' + id
 const collect = 'https://www.google-analytics.com/g/collect'
 // Emulate the loaded tag consuming existing and future gtag() commands.
 const mockTag = `(() => {
   const layer = window.dataLayer = window.dataLayer || []
+  window.consentAtTagLoad = layer.find(command => command[0] === 'consent' && command[1] === 'default')?.[2]
   function record(command) {
-    if (command[0] === 'event' && command[1] === 'page_view') {
+    if (command[0] === 'event' && command[1] === 'page_view' && !window['ga-disable-${id}']) {
       fetch('${collect}', { method: 'POST', body: JSON.stringify(command[2]) })
     }
   }
@@ -33,11 +34,11 @@ async function fixture(browser, width) {
     const url = new URL(request.url())
     if (url.origin === base) return route.continue()
     if (url.origin === 'https://www.googletagmanager.com' && url.pathname === '/gtag/js') {
-      google.push({ source: request.frame().url(), url: url.href, referrer: request.headers().referer })
+      google.push({ mainFrame: request.frame().parentFrame() === null, url: url.href, referrer: request.headers().referer })
       return route.fulfill({ contentType: 'application/javascript', body: mockTag })
     }
     if (url.href === collect && request.method() === 'POST') {
-      google.push({ source: request.frame().url(), url: url.href, referrer: request.headers().referer })
+      google.push({ mainFrame: request.frame().parentFrame() === null, url: url.href, referrer: request.headers().referer })
       views.push(JSON.parse(request.postData()))
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': base }, body: 'ok' })
     }
@@ -81,13 +82,54 @@ async function pageView(shop, navigate, expectedPath) {
   assert.equal(view.send_to, id)
   assert.equal(typeof view.page_referrer, 'string', 'An explicit safe referrer must be sent')
   assert(!JSON.stringify(view).includes(marker), 'Private fixture values leaked into page_view')
-  assert(shop.google.every(r => r.source === frameUrl), 'Google must only load inside the analytics frame')
+  assert(shop.google.every(r => r.mainFrame), 'Google tag must run in the main document')
   assert(!JSON.stringify(shop.google).includes(marker), 'Private URL leaked in Google requests')
+}
+
+function googleTags(shop) {
+  return shop.google.filter(request => request.url === tagUrl)
+}
+
+async function assertNoAnalyticsCookies(shop) {
+  const cookies = await shop.context.cookies()
+  assert(!cookies.some(cookie => /^(?:brunch_ga|_ga)(?:_|$)/i.test(cookie.name)), 'Found analytics cookies without consent')
+}
+
+async function tagsInHead(response, page) {
+  return page.evaluate(html => {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    return Array.from(doc.head.querySelectorAll('script[src]'), tag => ({
+      src: tag.getAttribute('src'), async: tag.async, referrerPolicy: tag.referrerPolicy
+    }))
+  }, await response.text())
+}
+
+async function publicWithoutConsent(shop, path, options) {
+  const before = shop.google.length
+  const response = await visit(shop.page, path, options)
+  const tags = await tagsInHead(response, shop.page)
+  const googleIndex = tags.findIndex(tag => tag.src === tagUrl)
+  assert.equal(tags.filter(tag => tag.src === tagUrl).length, 1, 'Expected one literal Google tag in the served head')
+  assert(tags[googleIndex].async)
+  assert.equal(tags[googleIndex].referrerPolicy, 'no-referrer')
+  const initIndex = tags.findIndex(tag => tag.src === '/analytics/initialize.js')
+  assert(initIndex >= 0 && initIndex < googleIndex, 'Consent defaults must be initialized before the Google tag')
+  assert.equal(shop.google.length, before + 1, 'Only the library should be fetched before consent')
+  const request = shop.google.at(-1)
+  assert.equal(request.url, tagUrl)
+  assert(request.mainFrame)
+  assert(!request.referrer)
+  assert.equal(await shop.page.evaluate(() => window.consentAtTagLoad?.analytics_storage), 'denied',
+    'The third-party script must observe denied storage at startup')
+  assert.equal(await shop.page.evaluate(id => window['ga-disable-' + id], id), true)
+  await assertNoAnalyticsCookies(shop)
+  return response
 }
 
 async function quietPage(shop, path) {
   const before = shop.google.length
-  await visit(shop.page, path)
+  const response = await visit(shop.page, path)
+  assert(!(await tagsInHead(response, shop.page)).some(tag => tag.src.includes('googletagmanager.com')))
   assert.equal(shop.google.length, before, 'Unexpected analytics on ' + path)
   assert(!await shop.page.locator('#analytics-consent').isVisible(), 'Unexpected consent banner on ' + path)
 }
@@ -116,11 +158,10 @@ async function main() {
       await early.context.route(url => url.pathname.endsWith('.wasm') ||
         ['/api/products', '/api/settings', '/api/delivery-options'].includes(url.pathname),
       route => route.abort('failed'))
-      await visit(early.page, '/')
+      await publicWithoutConsent(early, '/')
       assert.equal(await early.page.locator('#client-content').count(), 0)
-      assert.equal(early.google.length, 0)
       await early.page.getByRole('button', { name: 'Odmítnout', exact: true }).click()
-      assert.equal(early.google.length, 0)
+      assert.equal(early.google.length, 1)
       await early.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).click()
       await pageView(early, () => early.page.getByRole('button', { name: 'Povolit měření', exact: true }).click(), '/')
       await pageView(early, () => early.page.reload(), '/')
@@ -130,35 +171,37 @@ async function main() {
 
     const shop = desktop.page
     const landing = '/?utm_source=newsletter&utm_medium=email&utm_campaign=prosinec&misc=' + marker
-    const response = await visit(shop, landing, { referer: base + '/customer/?invoice=' + marker })
-    assert.match(response.headers()['content-security-policy'], /connect-src 'self'/)
-    assert(!response.headers()['content-security-policy'].includes('googletagmanager'))
+    await publicWithoutConsent(desktop, landing, { referer: base + '/customer/?invoice=' + marker })
     await shop.getByRole('button', { name: 'Povolit měření', exact: true }).waitFor()
-    assert.equal(desktop.google.length, 0)
     await pageView(desktop, () => shop.getByRole('button', { name: 'Povolit měření', exact: true }).click(), '/')
     const landingView = desktop.views.at(-1)
     assert.equal(landingView.campaign_source, 'newsletter')
     assert.equal(landingView.campaign_medium, 'email')
     assert.equal(landingView.campaign_name, 'prosinec')
     assert.equal(landingView.page_referrer, '', 'The private customer referrer should be discarded')
-    assert(desktop.google.some(r => new URL(r.url).searchParams.get('id') === id), 'Expected configured GA tag')
-    const frame = shop.frame({ url: frameUrl })
-    assert(frame, 'Expected a separate analytics frame')
-    const commands = await frame.evaluate(() => Array.from(window.dataLayer, item => Array.from(item)))
+    assert.equal(googleTags(desktop).length, 1, 'Granting consent must reuse the existing tag')
+    const commands = await shop.evaluate(() => Array.from(window.dataLayer, item => Array.from(item)))
     const config = commands.find(c => c[0] === 'config' && c[1] === id)
     assert.equal(config?.[2]?.send_page_view, false, 'Automatic page views would duplicate explicit events')
-    const defaultsIndex = commands.findIndex(c => c[0] === 'set')
-    assert(defaultsIndex >= 0 && defaultsIndex < commands.findIndex(c => c[0] === 'js'))
-    assert.equal(commands[defaultsIndex][1].send_page_view, false)
-    assert.equal(commands[defaultsIndex][1].page_location, base + '/')
-    assert.equal(commands[defaultsIndex][1].cookie_prefix, 'brunch')
-    assert.equal(await frame.evaluate(() => typeof window.gtag), 'function')
+    const defaultConsent = commands.findIndex(c => c[0] === 'consent' && c[1] === 'default' && c[2].analytics_storage === 'denied')
+    const grant = commands.findIndex(c => c[0] === 'consent' && c[1] === 'update' && c[2].analytics_storage === 'granted')
+    assert(defaultConsent >= 0 && defaultConsent < grant, 'Measurement must start with denied consent')
+    assert.equal(await shop.evaluate(() => typeof window.gtag), 'function')
     await desktop.context.addCookies([{ name: 'brunch_ga', value: 'test-client-id', url: base }])
     assert(!JSON.stringify(commands).includes(marker), 'Private metadata leaked into tag configuration')
-    const frameResponse = await desktop.context.request.get(frameUrl, { maxRedirects: 0 })
-    assert.match(frameResponse.headers()['content-security-policy'], /script-src 'self' https:\/\/www\.googletagmanager\.com/)
     await pageView(desktop, () => shop.reload(), '/')
     assert((await desktop.context.cookies()).some(cookie => cookie.name === 'brunch_ga' && cookie.value === 'test-client-id'))
+    const beforeDialogs = desktop.google.length
+    for (const [open, close] of [[/^Otevřít košík/, 'Zavřít košík'], ['Můj účet a objednávky', 'Zavřít účet']]) {
+      await shop.getByRole('button', { name: open }).click()
+      const dialog = shop.locator('dialog[open]')
+      await dialog.waitFor()
+      assert.equal(await shop.evaluate(id => window['ga-disable-' + id], id), true, 'Keep Google disabled inside private dialogs')
+      if (close === 'Zavřít účet') await dialog.locator('input[type=email]').first().fill(marker + '@example.test')
+      await dialog.getByRole('button', { name: close }).click()
+      await idle(shop)
+      assert.equal(desktop.google.length, beforeDialogs, 'Opening or closing a private dialog created analytics traffic')
+    }
     const product = shop.locator('.product-card a.product-detail-link').first()
     await product.waitFor()
     const productPath = await product.getAttribute('href')
@@ -174,16 +217,23 @@ async function main() {
       try { await quietPage({ ...desktop, page: privatePage }, path) } finally { await privatePage.close() }
     }
     await quietPage(desktop, '/?payment_return=' + marker)
+    const fragmentPage = await desktop.context.newPage()
+    try {
+      const beforeFragment = desktop.views.length
+      await visit(fragmentPage, '/#' + marker)
+      assert.equal(desktop.views.length, beforeFragment, 'Private fragments must remain unmeasured with saved consent')
+      assert(!JSON.stringify(desktop.google).includes(marker))
+    } finally { await fragmentPage.close() }
     await pageView(desktop, () => shop.goto(base), '/')
 
     const mobile = await fixture(browser, 360)
-    await visit(mobile.page, '/')
+    await publicWithoutConsent(mobile, '/')
     const reject = mobile.page.getByRole('button', { name: 'Odmítnout', exact: true })
     await reject.waitFor()
     assert(await mobile.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await reject.click()
-    await quietPage(mobile, '/')
-    assert.equal(mobile.google.length, 0)
+    await publicWithoutConsent(mobile, '/')
+    assert(!await reject.isVisible(), 'A returning visitor who declined should keep that choice')
     await mobile.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).click()
     await pageView(mobile, () => mobile.page.getByRole('button', { name: 'Povolit měření', exact: true }).click(), '/')
     await mobile.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).click()
@@ -193,9 +243,9 @@ async function main() {
     await reject.click()
     await idle(mobile.page)
     assert.equal(mobile.google.length, beforeWithdrawal)
-    assert(!mobile.page.frame({ url: frameUrl }), 'Withdrawing consent must remove the Google tag')
-    assert(!(await mobile.context.cookies()).some(c => c.name === '_ga' || c.name === '_ga_TEST123456'))
-    await quietPage(mobile, '/')
+    assert.equal(await mobile.page.locator('head script').evaluateAll((scripts, url) => scripts.filter(s => s.src === url).length, tagUrl), 1)
+    await assertNoAnalyticsCookies(mobile)
+    await publicWithoutConsent(mobile, '/')
 
     await saveId(admin, '')
     await quietPage(desktop, '/')

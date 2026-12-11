@@ -7,26 +7,27 @@ function run() {
   if (excluded) return
 
   const root = document.documentElement
+  const tag = window.brunchAnalyticsTag
+  const initialId = root.dataset.analyticsMeasurementId
   const campaign = {}
   for (const [parameter, field] of [['utm_source', 'campaign_source'], ['utm_medium', 'campaign_medium'], ['utm_campaign', 'campaign_name']]) {
     const value = entry.searchParams.get(parameter)
     if (safeCampaign(value)) campaign[field] = value
   }
   let id = ''
-  let frame = null
   let ready = false
+  let granted = false
   let lastPage = ''
   let banner = null
   let opener = null
   let refusedHere = false
 
   function stop() {
-    if (frame) {
-      if (frame.contentWindow) frame.contentWindow['ga-disable-' + id] = true
-      frame.remove()
-      frame = null
+    if (tag) window['ga-disable-' + tag.id] = true
+    if (granted) {
+      window.gtag('consent', 'update', { analytics_storage: 'denied' })
+      granted = false
     }
-    ready = false
     lastPage = ''
     clearAnalyticsCookies()
   }
@@ -67,7 +68,7 @@ function run() {
       banner.id = 'analytics-consent'
       banner.setAttribute('aria-labelledby', 'analytics-consent-title')
       banner.innerHTML = `<h2 id="analytics-consent-title" tabindex="-1">Měření návštěvnosti</h2>
-        <p>Se souhlasem používáme cookies Google Analytics až po dobu jednoho roku ke zjištění, které stránky obchodu lidé navštěvují. Volbu můžete kdykoli změnit v zápatí.</p>
+        <p>Načítáme značku Google Analytics. Pokud měření povolíte, začneme zaznamenávat návštěvy stránek a uložíme analytické cookies až na jeden rok. Volbu můžete kdykoli změnit v zápatí.</p>
         <a href="https://policies.google.com/technologies/partner-sites?hl=cs" target="_blank" rel="noopener noreferrer">Jak Google používá údaje</a>
         <p data-consent-status role="status"></p><div class="analytics-actions"><button type="button" value="denied">Odmítnout</button><button type="button" value="granted">Povolit měření</button></div>`
       banner.addEventListener('click', event => {
@@ -98,27 +99,26 @@ function run() {
       if (!refusedHere && !consent()) showBanner()
       return
     }
-    if (!frame) {
-      frame = document.createElement('iframe')
-      frame.dataset.analyticsFrame = ''
-      frame.tabIndex = -1
-      frame.setAttribute('aria-hidden', 'true')
-      frame.title = 'Google Analytics'
-      frame.referrerPolicy = 'no-referrer'
-      frame.src = '/analytics/frame.html'
-      frame.addEventListener('load', event => {
-        if (event.currentTarget !== frame) return
-        ready = true
-        sync()
-      }, { once: true })
-      document.body.append(frame)
+    if (!ready || id !== tag?.id || lastPage === page || document.querySelector('dialog[open]:not(.product-dialog)')) return
+    if (!granted) {
+      window.gtag('consent', 'update', { analytics_storage: 'granted' })
+      granted = true
     }
-    if (!ready || lastPage === page) return
-    frame.contentWindow.postMessage({
-      type: 'brunch:page-view', id, page, referrer: lastPage || safeReferrer(document.referrer),
-      campaign: lastPage ? {} : campaign
-    }, location.origin)
-    lastPage = page
+    const title = page.endsWith('/obchodni-podminky/') ? 'Obchodní podmínky | Brunch Éra'
+      : new URL(page).search ? 'Detail produktu | Brunch Éra' : 'Brunch Éra'
+    const fields = {
+      send_to: id, page_location: page, page_title: title, page_referrer: lastPage || safeReferrer(document.referrer),
+      ...(lastPage ? {} : campaign)
+    }
+    // Let the loaded tag process just this explicit event. Its automatic history,
+    // click and form listeners run with measurement disabled, including in checkout.
+    window['ga-disable-' + id] = false
+    try {
+      window.gtag('event', 'page_view', fields)
+      lastPage = page
+    } finally {
+      window['ga-disable-' + id] = true
+    }
   }
 
   function configure(value) {
@@ -130,6 +130,12 @@ function run() {
     }
     if (id) stop()
     id = next
+    if (id && id !== (tag?.id ?? initialId)) {
+      // The response's CSP and external script both belong to the previous setting.
+      // Use the server-rendered head for the newly selected property.
+      location.reload()
+      return
+    }
     root.toggleAttribute('data-analytics-configured', Boolean(id))
     if (id) sync()
     else closeBanner()
@@ -140,6 +146,7 @@ function run() {
     if (button) showBanner(button)
   })
   for (const name of ['brunch:public-page', 'popstate', 'hashchange', 'pageshow']) window.addEventListener(name, sync)
+  document.addEventListener('close', sync, true)
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync() })
   window.addEventListener('storage', event => {
     if ([consentKey, expiryKey, null].includes(event.key)) {
@@ -148,23 +155,13 @@ function run() {
       sync()
     }
   })
-  if (location.pathname === '/') {
-    const read = () => {
-      if (root.hasAttribute('data-analytics-measurement-id')) configure(root.dataset.analyticsMeasurementId)
-    }
-    new MutationObserver(read).observe(root, { attributes: true, attributeFilter: ['data-analytics-measurement-id'] })
-    read()
-  } else {
-    fetch('/api/settings', { credentials: 'same-origin', cache: 'no-store' })
-      .then(response => response.ok ? response.json() : null)
-      .then(settings => {
-        if (!settings) return
-        const value = settings.google_analytics_measurement_id
-        root.dataset.analyticsMeasurementId = validId(value) ? value : ''
-        configure(root.dataset.analyticsMeasurementId)
-      })
-      .catch(() => {})
-  }
+  tag?.loaded.then(() => {
+    ready = true
+    sync()
+  })
+  const read = () => configure(root.dataset.analyticsMeasurementId)
+  new MutationObserver(read).observe(root, { attributes: true, attributeFilter: ['data-analytics-measurement-id'] })
+  read()
 }
 
 run()

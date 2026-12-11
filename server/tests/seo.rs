@@ -47,11 +47,11 @@ impl TestApp {
         let dist = std::env::temp_dir().join(&schema);
         std::fs::create_dir_all(&dist).unwrap();
         std::fs::copy(root.join("index.html"), dist.join("index.html")).unwrap();
-        for private in ["admin", "customer", "team"] {
-            std::fs::create_dir_all(dist.join(private)).unwrap();
+        for directory in ["admin", "customer", "team", "obchodni-podminky"] {
+            std::fs::create_dir_all(dist.join(directory)).unwrap();
             std::fs::copy(
-                root.join("public").join(private).join("index.html"),
-                dist.join(private).join("index.html"),
+                root.join("public").join(directory).join("index.html"),
+                dist.join(directory).join("index.html"),
             )
             .unwrap();
         }
@@ -247,7 +247,8 @@ async fn analytics_configuration_is_in_public_html_before_the_storefront_loads()
     let id = "G-SSR123456";
     let product = app.product("Houstička", true).await;
     let empty = format!("{attribute}=\"\"");
-    assert!(app.get("/").await.text().await.unwrap().contains(&empty));
+    let local_script = "<script src=\"/analytics/initialize.js\"></script>";
+    let google_loader = "https://www.googletagmanager.com/gtag/js";
     sqlx::query("UPDATE site_settings SET google_analytics_measurement_id=$1 WHERE id=1")
         .bind(id)
         .execute(&app.pool)
@@ -256,8 +257,18 @@ async fn analytics_configuration_is_in_public_html_before_the_storefront_loads()
     for path in [
         "/".to_owned(),
         format!("/?product={product}&utm_source=test&measurement_id=G-UNTRUSTED"),
+        "/obchodni-podminky/?version=2".to_owned(),
+        "/obchodni-podminky/index.html".to_owned(),
     ] {
-        let html = app.get(&path).await.text().await.unwrap();
+        let response = app.get(&path).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+        assert_eq!(response.headers()["x-frame-options"], "DENY");
+        let csp = response.headers()["content-security-policy"]
+            .to_str()
+            .unwrap();
+        assert!(csp.contains(google_loader) && csp.contains("https://*.google-analytics.com"));
+        let html = response.text().await.unwrap();
         let root = html
             .split_once("<html ")
             .unwrap()
@@ -267,10 +278,19 @@ async fn analytics_configuration_is_in_public_html_before_the_storefront_loads()
             .0;
         assert!(root.contains(&format!("{attribute}=\"{id}\"")), "{path}");
         assert!(!html.contains("G-UNTRUSTED"));
-        assert!(
-            !html.contains("googletagmanager.com"),
-            "Loading the tag still requires consent"
+        let head = html
+            .split_once("<head>")
+            .unwrap()
+            .1
+            .split_once("</head>")
+            .unwrap()
+            .0;
+        let local = head.find(local_script).unwrap();
+        let google_script = format!(
+            "<script async referrerpolicy=\"no-referrer\" src=\"{google_loader}?id={id}\"></script>"
         );
+        assert!(head.find(&google_script).unwrap() > local, "{path}");
+        assert_eq!(html.matches(google_loader).count(), 1);
     }
     for path in [
         "/?login_token=private",
@@ -278,12 +298,24 @@ async fn analytics_configuration_is_in_public_html_before_the_storefront_loads()
         "/?signin=team",
         "/?checkout=1",
         "/?%74oken=private",
+        "/obchodni-podminky/index.html?invite=private",
+        "/obchodni-podminky/?invoice=private",
         "/admin/",
         "/customer/",
         "/team/",
+        "/?product=invalid",
     ] {
+        let response = app.get(path).await;
         assert!(
-            !app.get(path).await.text().await.unwrap().contains(id),
+            !response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .contains("google"),
+            "{path}"
+        );
+        let html = response.text().await.unwrap();
+        assert!(
+            !html.contains(id) && !html.contains(google_loader) && !html.contains(local_script),
             "{path}"
         );
     }
@@ -291,7 +323,18 @@ async fn analytics_configuration_is_in_public_html_before_the_storefront_loads()
         .execute(&app.pool)
         .await
         .unwrap();
-    assert!(app.get("/").await.text().await.unwrap().contains(&empty));
+    for path in ["/", "/obchodni-podminky/"] {
+        let response = app.get(path).await;
+        assert!(
+            !response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .contains("google")
+        );
+        let html = response.text().await.unwrap();
+        assert!(html.contains(&empty));
+        assert!(!html.contains(google_loader) && !html.contains(local_script));
+    }
     app.close().await;
 }
 
