@@ -2486,7 +2486,7 @@ async fn payment_waiting_for_order_lock_rechecks_deadline_after_the_lock_is_acqu
     let worker_started = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let started: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
-                "SELECT xact_start FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE 'SELECT status FROM orders%' LIMIT 1",
+                "SELECT xact_start FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%FROM orders WHERE id=$1 FOR UPDATE' LIMIT 1",
             )
             .bind(blocker_pid)
             .fetch_optional(&app.state.pool)
