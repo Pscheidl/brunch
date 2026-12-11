@@ -21,6 +21,108 @@ struct TestApp {
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn mail_history_pages_archived_messages_by_prague_calendar_month() {
+    let app = TestApp::new().await;
+    let guest = app.client();
+    let customer = app.login("customer@example.test").await;
+    let admin = app.login("admin@example.test").await;
+    let path = "/api/admin/mail/history";
+    let march = format!("{path}?month=2024-03");
+    for (client, status) in [
+        (&guest, StatusCode::UNAUTHORIZED),
+        (&customer, StatusCode::FORBIDDEN),
+    ] {
+        app.call(client, Method::GET, &march, None, status).await;
+    }
+
+    // Equal timestamps force the UUID tie-breaker to order messages across page boundaries.
+    sqlx::query(
+        "INSERT INTO outbox(id,to_email,subject,body,created_at,status)
+         SELECT lpad(to_hex(n),32,'0')::uuid, 'history@example.test', 'Order ' || n,
+                'private message', '2024-03-16 12:00:00+00', 'failed'
+         FROM generate_series(1,103) AS n",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let old_login = "Přihlášení do Brunch";
+    let new_login = brunch_server::mail::LOGIN_SUBJECT;
+    // March midnight in Prague is 23:00 UTC at the start and 22:00 UTC at the end.
+    for (subject, timestamp) in [
+        ("February", "2024-02-29 22:59:59.999999+00"),
+        (old_login, "2024-02-29 23:00:00+00"),
+        (new_login, "2024-03-31 21:59:59.999999+00"),
+        ("April", "2024-03-31 22:00:00+00"),
+    ] {
+        sqlx::query(
+            "INSERT INTO outbox(id,to_email,subject,body,created_at,status)
+             VALUES(gen_random_uuid(),'history@example.test',$1,'private message',$2::text::timestamptz,'failed')",
+        )
+        .bind(subject)
+        .bind(timestamp)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+
+    let mut subjects = Vec::new();
+    for page in 1..=5 {
+        let result = app.get(&admin, &format!("{march}&page={page}")).await;
+        assert_eq!(result["total"], 105);
+        assert_eq!(result["page"], page);
+        assert_eq!(result["page_size"], 25);
+        let messages = result["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), if page == 5 { 5 } else { 25 });
+        for row in messages {
+            let subject = row["subject"].as_str().unwrap();
+            assert_eq!(row["can_retry"], subject.starts_with("Order "));
+            assert!(row.get("body").is_none());
+            subjects.push(subject.to_owned());
+        }
+    }
+    let expected: Vec<_> = std::iter::once(new_login.to_owned())
+        .chain((1..=103).rev().map(|n| format!("Order {n}")))
+        .chain(std::iter::once(old_login.to_owned()))
+        .collect();
+    assert_eq!(subjects, expected);
+    let last = app.get(&admin, &format!("{march}&page=999")).await;
+    assert_eq!(last, app.get(&admin, &format!("{march}&page=5")).await);
+
+    let empty = app
+        .get(&admin, &format!("{path}?month=2019-01&page=7"))
+        .await;
+    assert_eq!(
+        empty,
+        json!({"page":1,"page_size":25,"total":0,"messages":[]})
+    );
+    let unfiltered = app.get(&admin, path).await;
+    assert_eq!(unfiltered["total"], app.count("outbox").await);
+    assert_eq!(unfiltered["page"], 1);
+    assert_eq!(unfiltered["messages"].as_array().unwrap().len(), 25);
+    let legacy = app.get(&admin, "/api/admin/mail").await;
+    assert_eq!(legacy.as_array().unwrap().len(), 100);
+    for query in [
+        "month=2024-00",
+        "month=2024-13",
+        "month=2024-3",
+        "month=2024-03-01",
+        "page=0",
+        "page=abc",
+    ] {
+        app.call(
+            &admin,
+            Method::GET,
+            &format!("{path}?{query}"),
+            None,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn mail_sender_can_be_changed_only_by_an_administrator() {
     let app = TestApp::new().await;
     let path = "/api/admin/mail/sender";

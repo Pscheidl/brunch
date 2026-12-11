@@ -24,7 +24,7 @@ async function main() {
     if (url.origin === origin) {
       if (!url.pathname.startsWith('/api/')) return route.fulfill({ path: path.join('public', url.pathname === '/admin/' ? '/admin/index.html' : url.pathname) })
       if (url.pathname === '/api/auth/me') return reply({ user: { is_admin: !denyAccess, email: 'admin@example.test' } })
-      if (url.pathname === '/api/admin/mail') return reply([])
+      if (url.pathname === '/api/admin/mail/history') return reply({ messages: [], page: 1, total: 0, page_size: 25 })
       if (url.pathname === '/api/admin/mail/broadcast') return reply({ recipient_count: 0 })
       if (url.pathname === endpoint && request.method() === 'GET') {
         if (rejectLoad) { rejectLoad = false; return reply({ error: 'Dočasná chyba načtení.' }, 503) }

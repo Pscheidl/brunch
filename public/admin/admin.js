@@ -104,12 +104,13 @@ function header(title, description, action = null) {
 function table(headings, rows, compact = false) {
   return el('div', { class: `table-wrap${compact ? ' compact' : ''}` }, el('table', {}, el('thead', {}, el('tr', {}, headings.map(h => el('th', { scope: 'col' }, h)))), el('tbody', {}, rows)))
 }
-function pager(page, total, change) {
+function pager(page, total, change, pageSize = 50) {
+  const pages = Math.max(1, Math.ceil(total / pageSize))
   const prev = button('← Předchozí', () => change(page - 1), 'small')
   const next = button('Další →', () => change(page + 1), 'small')
   prev.disabled = page <= 1
-  next.disabled = page * 50 >= total
-  return el('div', { class: 'pagination' }, el('span', {}, `Celkem ${total} · Strana ${page} z ${Math.max(1, Math.ceil(total / 50))}`), el('div', {}, prev, next))
+  next.disabled = page >= pages
+  return el('div', { class: 'pagination', role: 'group', 'aria-label': 'Stránkování' }, el('span', {}, `Celkem ${total} · Strana ${page} z ${pages}`), el('div', {}, prev, next))
 }
 function openDialog(title) {
   dialog.replaceChildren(el('div', { class: 'dialog-head' }, el('h2', { id: 'dialog-title' }, title), el('button', { type: 'button', class: 'button link', 'aria-label': 'Zavřít okno', onclick: () => dialog.close() }, '×')))
@@ -188,7 +189,7 @@ async function logout() {
 }
 async function renderPage() {
   if (!state.user?.is_admin) return
-  const requested = location.hash.slice(1)
+  const [requested, search] = location.hash.slice(1).split('?')
   const orderView = requested === 'products/order'
   const archiveView = requested === 'products/archive'
   state.page = orderView || archiveView ? 'products' : routes.some(([key]) => key === requested) ? requested : 'orders'
@@ -199,7 +200,7 @@ async function renderPage() {
   }
   content.replaceChildren(el('p', { class: 'loading', role: 'status' }, 'Načítám data…'))
   try {
-    const page = await ({ orders: ordersPage, 'customer-requests': customerRequestsPage, products: orderView ? productOrderPage : () => productsPage(archiveView), categories: categoriesPage, customers: customersPage, 'delivery-areas': deliveryAreasPage, settings: settingsPage, 'site-settings': siteSettingsPage, 'teya-settings': teyaSettingsPage, 'invoice-settings': invoiceSettingsPage, terms: termsPage, administrators: administratorsPage, mail: mailPage })[state.page]()
+    const page = await ({ orders: ordersPage, 'customer-requests': customerRequestsPage, products: orderView ? productOrderPage : () => productsPage(archiveView), categories: categoriesPage, customers: customersPage, 'delivery-areas': deliveryAreasPage, settings: settingsPage, 'site-settings': siteSettingsPage, 'teya-settings': teyaSettingsPage, 'invoice-settings': invoiceSettingsPage, terms: termsPage, administrators: administratorsPage, mail: () => mailPage(new URLSearchParams(search)) })[state.page]()
     if (generation === state.generation) content.replaceChildren(...page)
   } catch (error) {
     if (generation !== state.generation) return
@@ -912,11 +913,41 @@ function composeBroadcast(recipientCount) {
   form.elements.subject.focus()
 }
 
-async function mailPage() {
-  const [messages, audience] = await Promise.all([api('/api/admin/mail'), api('/api/admin/mail/broadcast')])
+function mailHistoryHash(month, page = 1) {
+  const params = new URLSearchParams()
+  if (month) params.set('month', month)
+  if (page > 1) params.set('page', page)
+  return params.size ? `#mail?${params}` : '#mail'
+}
+
+function mailMonthFilter(month) {
+  const previous = new Date(`${pragueCalendarDate().slice(0, 7)}-01T00:00:00Z`)
+  previous.setUTCDate(0)
+  const shortcuts = [['Minulý měsíc', previous.toISOString().slice(0, 7)], ['Všechny měsíce', '']]
+  return el('div', { class: 'filters' },
+    field('Měsíc vytvoření', 'month', month, {
+      type: 'month', min: '0001-01', max: '9999-12', placeholder: 'RRRR-MM', pattern: '(?!0000)[0-9]{4}-(0[1-9]|1[0-2])',
+      onchange: event => {
+        if (event.target.reportValidity()) location.hash = mailHistoryHash(event.target.value)
+      }
+    }),
+    el('div', { class: 'date-shortcuts', role: 'group', 'aria-label': 'Rychlá volba období' }, shortcuts.map(([label, value]) =>
+      el('button', { type: 'button', class: 'button', 'aria-pressed': String(month === value), onclick: () => { location.hash = mailHistoryHash(value) } }, label))))
+}
+
+async function mailPage(params) {
+  const currentHash = location.hash
+  const monthParam = params.get('month') || ''
+  const month = /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : ''
+  const page = Number(params.get('page'))
+  const query = new URLSearchParams({ page: Number.isSafeInteger(page) && page > 0 ? page : 1 })
+  if (month) query.set('month', month)
+  const [data, audience] = await Promise.all([api(`/api/admin/mail/history?${query}`), api('/api/admin/mail/broadcast')])
+  const canonicalHash = mailHistoryHash(month, data.page)
+  if (location.hash === currentHash && currentHash !== canonicalHash) history.replaceState(null, '', canonicalHash)
   const compose = button('Napsat hromadný e-mail', () => composeBroadcast(audience.recipient_count), 'primary')
   compose.disabled = audience.recipient_count === 0
-  const rows = messages.map(message => el('tr', {}, el('td', { class: 'mail-subject' }, el('strong', {}, message.subject), el('small', {}, message.to_email)), el('td', {}, badge(mailStates[message.status] || message.status, message.status), el('small', {}, `Pokusy: ${message.attempts}`)), el('td', {}, dateTime(message.created_at), message.sent_at ? el('small', {}, `Odesláno ${dateTime(message.sent_at)}`) : null), el('td', {}, message.last_error ? el('small', { class: 'mail-error' }, message.last_error) : 'Bez chyby'), el('td', {}, message.can_retry ? button('Zkusit znovu', async event => {
+  const rows = data.messages.map(message => el('tr', {}, el('td', { class: 'mail-subject' }, el('strong', {}, message.subject), el('small', {}, message.to_email)), el('td', {}, badge(mailStates[message.status] || message.status, message.status), el('small', {}, `Pokusy: ${message.attempts}`)), el('td', {}, dateTime(message.created_at), message.sent_at ? el('small', {}, `Odesláno ${dateTime(message.sent_at)}`) : null), el('td', {}, message.last_error ? el('small', { class: 'mail-error' }, message.last_error) : 'Bez chyby'), el('td', {}, message.can_retry ? button('Zkusit znovu', async event => {
     const retryButton = event.currentTarget
     retryButton.disabled = true
     try {
@@ -926,7 +957,10 @@ async function mailPage() {
     } catch (error) { notify(error.message, true); retryButton.disabled = false }
   }, 'small') : message.status === 'failed' ? el('small', {}, 'Vyžádejte nový přihlašovací odkaz.') : null)))
   const tools = el('div', { class: 'actions' }, compose, button('Změnit odesílatele', mailSenderDialog), button('Nastavení SMTP', smtpSettingsDialog), button('Obnovit', renderPage))
-  return [header('E-maily', `Příjemci hromadného e-mailu: ${audience.recipient_count}. Přehled zobrazuje posledních 100 zpráv.`, tools), rows.length ? table(['Zpráva / příjemce', 'Stav', 'Čas', 'Poslední chyba', 'Akce'], rows) : empty('Žádné zprávy', 'Zde se zobrazí přihlášení, potvrzení objednávek a zprávy zákazníkům i provozovateli.'), el('p', { class: 'section-note' }, 'Stav Odesláno potvrzuje převzetí poštovním serverem. Nezaručuje doručení do doručené pošty příjemce.')]
+  return [header('E-maily', `Počet příjemců hromadného e-mailu je ${audience.recipient_count}.`, tools), mailMonthFilter(month),
+    rows.length ? table(['Zpráva / příjemce', 'Stav', 'Vytvořeno', 'Poslední chyba', 'Akce'], rows) : empty('Žádné zprávy', month ? 'Ve vybraném měsíci nebyla vytvořena žádná zpráva.' : 'Zde se zobrazí přihlášení, potvrzení objednávek a zprávy zákazníkům i provozovateli.'),
+    pager(data.page, data.total, page => { location.hash = mailHistoryHash(month, page) }, data.page_size),
+    el('p', { class: 'section-note' }, 'Stav Odesláno potvrzuje převzetí poštovním serverem. Nezaručuje doručení do doručené pošty příjemce.')]
 }
 
 dialog.addEventListener('close', () => { for (const input of dialog.querySelectorAll('input[type=password]')) input.value = '' })

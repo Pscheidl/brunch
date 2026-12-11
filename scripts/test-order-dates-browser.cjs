@@ -63,7 +63,7 @@ async function setup(browser, base, options = {}) {
     const url = new URL(route.request().url())
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
     if (url.pathname === '/api/auth/me') return json({ user: { id: 'admin', email: 'admin@example.test', is_admin: true } })
-    if (url.pathname === '/api/admin/mail') return json([])
+    if (url.pathname === '/api/admin/mail/history') return json({ messages: [], page: 1, total: 0, page_size: 25 })
     if (url.pathname === '/api/admin/mail/broadcast') return json({ recipient_count: 0 })
     if (url.pathname === '/api/admin/orders/bulk-status') {
       api.bulk = route.request().postDataJSON()

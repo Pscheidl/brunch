@@ -1,11 +1,11 @@
 use crate::{ApiError, ApiResult, AppState, Config, auth};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State, rejection::QueryRejection},
     http::HeaderMap,
     routing::{get, post},
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Mailbox, SinglePart},
@@ -174,6 +174,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(smtp_settings::routes())
         .route("/api/admin/mail", get(list))
+        .route("/api/admin/mail/history", get(history))
         .route("/api/admin/mail/sender", get(get_sender).put(update_sender))
         .route("/api/admin/mail/{id}/retry", post(retry))
         .route("/api/admin/mail/broadcast", get(audience).post(broadcast))
@@ -282,9 +283,100 @@ struct MailRow {
     created_at: DateTime<Utc>,
     sent_at: Option<DateTime<Utc>>,
 }
+
+const HISTORY_PAGE_SIZE: i64 = 25;
+const HISTORY_PERIOD: &str =
+    "WHERE created_at >= COALESCE($1::date::timestamp AT TIME ZONE 'Europe/Prague', '-infinity'::timestamptz)
+       AND created_at < COALESCE(($1::date + INTERVAL '1 month') AT TIME ZONE 'Europe/Prague', 'infinity'::timestamptz)";
+
+async fn history_rows(
+    conn: &mut PgConnection,
+    month: Option<NaiveDate>,
+    limit: i64,
+    offset: i64,
+) -> ApiResult<Vec<MailRow>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT id, to_email, subject, status, attempts, last_error, created_at, sent_at,
+                status='failed' AND (broadcast_id IS NOT NULL OR subject<>ALL($2)) AS can_retry
+         FROM outbox {HISTORY_PERIOD} ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4"
+    ))
+    .bind(month)
+    .bind(LOGIN_SUBJECTS)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(conn)
+    .await?)
+}
+
 async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Vec<MailRow>>> {
     auth::require_admin(&state, &headers).await?;
-    Ok(Json(sqlx::query_as("SELECT id,to_email,subject,status,attempts,last_error,created_at,sent_at,status='failed' AND (broadcast_id IS NOT NULL OR subject<>ALL($1)) AS can_retry FROM outbox ORDER BY created_at DESC,id DESC LIMIT 100").bind(LOGIN_SUBJECTS).fetch_all(&state.pool).await?))
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(history_rows(&mut conn, None, 100, 0).await?))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    page: Option<i64>,
+    month: Option<String>,
+}
+
+fn history_month(value: &str) -> ApiResult<NaiveDate> {
+    if value.len() == 7
+        && let Ok(date) = NaiveDate::parse_from_str(&format!("{value}-01"), "%Y-%m-%d")
+        && date.year() > 0
+        && date.format("%Y-%m").to_string() == value
+    {
+        return Ok(date);
+    }
+    Err(ApiError::bad_request("Zadejte měsíc ve formátu RRRR-MM."))
+}
+
+#[derive(Serialize)]
+struct HistoryPage {
+    messages: Vec<MailRow>,
+    total: i64,
+    page: i64,
+    page_size: i64,
+}
+
+async fn history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    query: Result<Query<HistoryQuery>, QueryRejection>,
+) -> ApiResult<Json<HistoryPage>> {
+    auth::require_admin(&state, &headers).await?;
+    let Query(query) =
+        query.map_err(|_| ApiError::bad_request("Neplatné parametry historie e-mailů."))?;
+    let page = query.page.unwrap_or(1);
+    if page < 1 {
+        return Err(ApiError::bad_request("Neplatná stránka."));
+    }
+    let month = query.month.as_deref().map(history_month).transpose()?;
+    // Count and fetch the page from the same snapshot as the outbox grows.
+    let mut tx = state
+        .pool
+        .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .await?;
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM outbox {HISTORY_PERIOD}"))
+        .bind(month)
+        .fetch_one(&mut *tx)
+        .await?;
+    let last_page = (total.max(1) - 1) / HISTORY_PAGE_SIZE + 1;
+    let page = page.min(last_page);
+    let messages = history_rows(
+        &mut tx,
+        month,
+        HISTORY_PAGE_SIZE,
+        (page - 1) * HISTORY_PAGE_SIZE,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(HistoryPage {
+        messages,
+        total,
+        page,
+        page_size: HISTORY_PAGE_SIZE,
+    }))
 }
 
 #[derive(Serialize)]
