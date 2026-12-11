@@ -62,6 +62,7 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
+      SMTP_ADMIN_CONFIG_DIR: /var/lib/brunch/smtp
       ONLINE_PAYMENT_TIMEOUT_MINUTES: ${ONLINE_PAYMENT_TIMEOUT_MINUTES:-60}
       TEYA_ADMIN_CONFIG_DIR: /var/lib/brunch/teya
       TEYA_ENVIRONMENT: ${TEYA_ENVIRONMENT:-}
@@ -73,6 +74,7 @@ services:
       RUST_LOG: brunch_server=info,tower_http=warn
     volumes:
       - image_scratch:/var/tmp
+      - smtp_settings:/var/lib/brunch/smtp
       - teya_settings:/var/lib/brunch/teya
       - type: bind
         source: ${SECRETS_DIR:-/etc/brunch/secrets}
@@ -125,6 +127,7 @@ networks:
 volumes:
   postgres_data:
   image_scratch:
+  smtp_settings:
   teya_settings:
   caddy_data:
   caddy_config:

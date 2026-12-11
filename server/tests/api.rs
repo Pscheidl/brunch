@@ -1673,6 +1673,7 @@ impl TestApp {
             trust_caddy_client_ip,
             payment_timeout_minutes: 60,
             teya_admin: None,
+            smtp_admin: None,
             teya: None,
             database_url,
             bind: address,
@@ -2795,6 +2796,7 @@ async fn customer_order_isolation_and_all_admin_routes_require_role() {
         "/api/admin/settings".into(),
         "/api/admin/customers".into(),
         "/api/admin/mail".into(),
+        "/api/admin/mail/smtp".into(),
     ] {
         app.call(&guest, Method::GET, &path, None, StatusCode::UNAUTHORIZED)
             .await;
@@ -2821,6 +2823,12 @@ async fn customer_order_isolation_and_all_admin_routes_require_role() {
             order_update,
         ),
         (Method::PUT, "/api/admin/settings".to_owned(), settings),
+        (Method::PUT, "/api/admin/mail/smtp".to_owned(), json!({})),
+        (
+            Method::POST,
+            "/api/admin/mail/smtp/test".to_owned(),
+            json!({}),
+        ),
         (
             Method::POST,
             format!("/api/admin/mail/{}/retry", Uuid::new_v4()),

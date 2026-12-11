@@ -62,6 +62,8 @@ async function api(path, options = {}) {
     const conflictAction = {
       '/api/admin/terms': 'Načtěte aktuální znění tlačítkem Obnovit. Váš rozepsaný text zatím zůstává ve formuláři.',
       '/api/admin/teya-settings': 'Tlačítkem Obnovit načtete aktuální nastavení plateb.',
+      '/api/admin/mail/smtp': 'Zavřete okno a otevřete znovu Nastavení SMTP.',
+      '/api/admin/mail/smtp/test': 'Zavřete okno a otevřete znovu Nastavení SMTP.',
       '/api/admin/site-settings': 'Načtěte aktuální nastavení tlačítkem Obnovit. Rozepsané změny zatím zůstávají ve formuláři.',
       '/api/admin/pickup-settings': 'Načtěte aktuální adresu a časy tlačítkem Obnovit osobní odběr. Rozepsané údaje zatím zůstávají ve formuláři.',
       '/api/admin/settings': 'Načtěte aktuální nastavení tlačítkem Obnovit. Rozepsané údaje zatím zůstávají ve formuláři.'
@@ -923,7 +925,7 @@ async function mailPage() {
       renderPage()
     } catch (error) { notify(error.message, true); retryButton.disabled = false }
   }, 'small') : message.status === 'failed' ? el('small', {}, 'Vyžádejte nový přihlašovací odkaz.') : null)))
-  const tools = el('div', { class: 'actions' }, compose, button('Změnit odesílatele', mailSenderDialog), button('Obnovit', renderPage))
+  const tools = el('div', { class: 'actions' }, compose, button('Změnit odesílatele', mailSenderDialog), button('Nastavení SMTP', smtpSettingsDialog), button('Obnovit', renderPage))
   return [header('E-maily', `Příjemci hromadného e-mailu: ${audience.recipient_count}. Přehled zobrazuje posledních 100 zpráv.`, tools), rows.length ? table(['Zpráva / příjemce', 'Stav', 'Čas', 'Poslední chyba', 'Akce'], rows) : empty('Žádné zprávy', 'Zde se zobrazí přihlášení, potvrzení objednávek a zprávy zákazníkům i provozovateli.'), el('p', { class: 'section-note' }, 'Stav Odesláno potvrzuje převzetí poštovním serverem. Nezaručuje doručení do doručené pošty příjemce.')]
 }
 

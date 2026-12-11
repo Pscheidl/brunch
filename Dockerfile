@@ -47,7 +47,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 brunch \
     && useradd --uid 10001 --gid brunch --no-create-home --shell /usr/sbin/nologin brunch \
-    && install -d -m 0700 -o 10001 -g 10001 /var/lib/brunch/teya
+    && install -d -m 0700 -o 10001 -g 10001 /var/lib/brunch/teya /var/lib/brunch/smtp
 WORKDIR /app
 COPY --from=backend /out/brunch-server /usr/local/bin/brunch-server
 COPY --from=frontend /out/dist/ /app/dist/

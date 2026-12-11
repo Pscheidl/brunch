@@ -62,6 +62,7 @@ pub struct Config {
     pub smtp_port: u16,
     pub smtp_username: Option<String>,
     pub smtp_password: Option<String>,
+    pub smtp_admin: Option<crate::mail::smtp_store::SmtpStore>,
     pub smtp_from: String,
     pub smtp_tls: bool,
     pub secure_cookies: bool,
@@ -183,6 +184,27 @@ impl Config {
         if app_env.requires_public_services() && !smtp_tls {
             return Err("Staging a produkce vyžadují SMTP_TLS=true".into());
         }
+        let smtp_admin = match env::var_os("SMTP_ADMIN_CONFIG_DIR").filter(|p| !p.is_empty()) {
+            Some(_) if app_env == AppEnvironment::Preview => {
+                return Err("SMTP_ADMIN_CONFIG_DIR není v preview povolen.".into());
+            }
+            Some(path) => {
+                let directory = Path::new(&path);
+                let canonical = directory
+                    .canonicalize()
+                    .map_err(|_| "Nelze otevřít adresář SMTP_ADMIN_CONFIG_DIR.")?;
+                for public in [Path::new(&dist_dir), Path::new("public")] {
+                    if public
+                        .canonicalize()
+                        .is_ok_and(|dir| canonical.starts_with(dir))
+                    {
+                        return Err("SMTP_ADMIN_CONFIG_DIR nesmí být ve veřejném adresáři.".into());
+                    }
+                }
+                Some(crate::mail::smtp_store::SmtpStore::open(directory)?)
+            }
+            None => None,
+        };
         let database_url = secret_setting("DATABASE_URL", &dist_dir)?
             .ok_or_else(|| "Chybí nastavení DATABASE_URL nebo DATABASE_URL_FILE".to_owned())?;
         sqlx::postgres::PgConnectOptions::from_str(&database_url)
@@ -243,6 +265,7 @@ impl Config {
                 .ok_or("Neplatné SMTP_PORT")?,
             smtp_username,
             smtp_password,
+            smtp_admin,
             smtp_from,
             smtp_tls,
             secure_cookies,
@@ -251,7 +274,7 @@ impl Config {
     }
 }
 
-fn public_ipv4(host: &str) -> bool {
+pub(crate) fn public_ipv4(host: &str) -> bool {
     let Ok(address) = host.parse::<Ipv4Addr>() else {
         return false;
     };

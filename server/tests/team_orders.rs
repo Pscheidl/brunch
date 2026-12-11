@@ -47,6 +47,7 @@ impl TestApp {
             trust_caddy_client_ip: false,
             payment_timeout_minutes: 60,
             teya_admin: None,
+            smtp_admin: None,
             teya: None,
             database_url,
             bind: address,

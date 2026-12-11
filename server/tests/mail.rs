@@ -81,6 +81,7 @@ async fn smtp_delivery_retry_and_crashed_worker_lease() {
         trust_caddy_client_ip: false,
         payment_timeout_minutes: 60,
         teya_admin: None,
+        smtp_admin: None,
         teya: None,
         database_url: url,
         bind: "127.0.0.1:0".parse().unwrap(),

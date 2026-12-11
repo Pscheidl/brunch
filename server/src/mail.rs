@@ -17,6 +17,9 @@ use sqlx::{FromRow, PgConnection};
 use std::{collections::HashSet, time::Duration};
 use uuid::Uuid;
 
+mod smtp_settings;
+pub mod smtp_store;
+
 pub const LOGIN_SUBJECT: &str = "Přihlášení do Brunch Era";
 // Keep queued links created before the rebrand protected until they are removed.
 const LOGIN_SUBJECTS: &[&str] = &["Přihlášení do Brunch", LOGIN_SUBJECT];
@@ -114,6 +117,7 @@ pub async fn deliver_batch(
     let mut sent = 0;
     for _ in 0..20 {
         let from = effective_sender(state).await?;
+        let smtp = smtp_settings::stored_profile(&state.config)?;
         let lease_token = Uuid::new_v4();
         let row=sqlx::query_as::<_,PendingMail>("UPDATE outbox SET locked_until=now()+interval '2 minutes',lease_token=$1,attempts=attempts+1 WHERE id=(SELECT id FROM outbox WHERE status='pending' AND next_attempt_at<=now() AND (locked_until IS NULL OR locked_until<now()) AND (broadcast_id IS NOT NULL OR subject<>ALL($2) OR created_at>now()-interval '15 minutes') ORDER BY (broadcast_id IS NOT NULL),created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,to_email,subject,body,attempts,lease_token")
             .bind(lease_token).bind(LOGIN_SUBJECTS).fetch_optional(&state.pool).await?;
@@ -127,9 +131,19 @@ pub async fn deliver_batch(
                 .singlepart(SinglePart::plain(row.body))
             {
                 Ok(message) => {
-                    match tokio::time::timeout(Duration::from_secs(45), transport.send(message))
-                        .await
-                    {
+                    let send = async {
+                        match smtp {
+                            Some((_, profile)) => {
+                                let outgoing =
+                                    smtp_settings::secure_transport(&profile, state.config.app_env)
+                                        .await
+                                        .map_err(|_| ())?;
+                                outgoing.send(message).await.map_err(|_| ())
+                            }
+                            None => transport.send(message).await.map_err(|_| ()),
+                        }
+                    };
+                    match tokio::time::timeout(Duration::from_secs(45), send).await {
                         Ok(Ok(_)) => Ok(()),
                         Ok(Err(_)) => {
                             Err("SMTP server zprávu nepřijal nebo není dostupný".to_owned())
@@ -158,6 +172,7 @@ pub async fn deliver_batch(
 }
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(smtp_settings::routes())
         .route("/api/admin/mail", get(list))
         .route("/api/admin/mail/sender", get(get_sender).put(update_sender))
         .route("/api/admin/mail/{id}/retry", post(retry))

@@ -155,7 +155,9 @@ Po této migraci nepouštějte nad stejnou databází starou verzi s e-mailovým
 
 Dvě různá hesla databáze vytvořte například správcem hesel nebo dvěma voláními `openssl rand -hex 32` v bezpečném prostředí. `POSTGRES_ADMIN_PASSWORD` patří správci databáze, `POSTGRES_PASSWORD` aplikačnímu účtu bez práv superuživatele. Při prvním startu se založí databáze `brunch` a její vlastník `brunch`. Compose sestaví `DATABASE_URL` automaticky z aplikačního hesla, adresu ručně nezadávejte. U existujícího datového svazku změna proměnných sama nezmění hesla uživatelů PostgreSQL. Pozdější rotace vyžaduje koordinovanou změnu v databázi i aplikační konfiguraci.
 
-SMTP v této verzi používá STARTTLS. Samotné nastavení portu 465 nezapne implicitní TLS. Doména odesílatele musí mít DNS záznamy požadované poskytovatelem, zejména SPF a DKIM. Před prodejem ověřte skutečné doručení do schránky správce, obchodu a zákazníka.
+Výchozí spojení z proměnných prostředí používá STARTTLS. V administraci v **E-maily → Nastavení SMTP** můžete zvolit také port 465 s implicitním TLS. Po úspěšném ověření a uložení použije obchod nový účet při nejbližším odesílání. Doména odesílatele musí mít DNS záznamy požadované poskytovatelem, zejména SPF a DKIM. Před prodejem ověřte skutečné doručení do schránky správce, obchodu a zákazníka.
+
+Docker Compose připojuje pro účet uložený v administraci trvalý svazek `smtp_settings` do `/var/lib/brunch/smtp`. Soubor s přihlašovacími údaji má oprávnění `0600` a adresář `0700`. Záloha PostgreSQL obsahuje frontu zpráv. Při obnově na novém serveru obnovte také soukromý svazek z chráněné zálohy nebo přihlašovací údaje ke schránce zadejte znovu.
 
 Pro tajný SMTP soubor používejte například hostitelskou cestu `/etc/brunch/secrets/smtp-password`. Nastavte vlastníka `10001:10001` a oprávnění `0600`. V konfiguraci pak bude `SMTP_PASSWORD_FILE=/run/brunch-secrets/smtp-password` a `SMTP_PASSWORD` zůstane prázdné. Aplikace samostatně podporuje také `DATABASE_URL_FILE`, ale dodané Compose nasazení používá výše popsanou automaticky sestavenou adresu. Jedna hodnota se nesmí zároveň zadat přímo i souborem.
 

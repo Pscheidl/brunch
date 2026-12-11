@@ -434,9 +434,42 @@ fn preview_accepts_only_private_loopback_urls_and_capture_mail() {
 }
 
 #[test]
+fn smtp_admin_store_uses_a_private_directory_outside_served_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let private = fixture.0.join("smtp");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = fixture
+        .command()
+        .env("SMTP_ADMIN_CONFIG_DIR", &private)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", output_text(&output));
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o755)).unwrap();
+    rejected(
+        fixture.command().env("SMTP_ADMIN_CONFIG_DIR", &private),
+        "SMTP_ADMIN_CONFIG_DIR",
+    );
+    let exposed = fixture.0.join("dist").join("smtp");
+    fs::create_dir_all(&exposed).unwrap();
+    fs::set_permissions(&exposed, fs::Permissions::from_mode(0o700)).unwrap();
+    rejected(
+        fixture.command().env("SMTP_ADMIN_CONFIG_DIR", &exposed),
+        "SMTP_ADMIN_CONFIG_DIR",
+    );
+}
+
+#[test]
 fn preview_refuses_smtp_credentials_and_online_payments() {
     let fixture = Fixture::new();
-    for key in ["SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_PASSWORD_FILE"] {
+    for key in [
+        "SMTP_USERNAME",
+        "SMTP_PASSWORD",
+        "SMTP_PASSWORD_FILE",
+        "SMTP_ADMIN_CONFIG_DIR",
+    ] {
         rejected(fixture.preview_command().env(key, "DO-NOT-PRINT"), "SMTP");
     }
     for environment in ["staging", "production", "preview"] {
