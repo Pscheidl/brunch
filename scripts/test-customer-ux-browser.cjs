@@ -197,7 +197,7 @@ async function main() {
     changedCatalog.find(product => product.id === 4).version = 2
     await stale.reload()
     await card(stale, 'Sendvičový box').waitFor()
-    assert.ok(!await stale.evaluate(() => JSON.parse(localStorage.getItem('brunch-variants') || '{}')['4']), 'Removed catalog variants must clear persisted selection')
+    assert.ok(!await stale.evaluate(() => JSON.parse(sessionStorage.getItem('brunch-variants') || '{}')['4']), 'Removed catalog variants must clear persisted selection')
     await stale.locator('.header-cart').click()
     assert.equal(await stale.locator('.cart-dialog .variant-selector').count(), 0)
     await stale.getByRole('button', { name: 'Odebrat celou položku: Sendvičový box', exact: true }).click()
@@ -213,7 +213,7 @@ async function main() {
     await reorder.getByRole('button', { name: 'Můj účet', exact: true }).click()
     await reorder.getByRole('button', { name: 'Přidat znovu do košíku', exact: true }).click()
     assert.equal(await reorder.locator('.header-cart .cart-count').innerText(), '2', 'Reordering another variant cannot silently change or merge the existing line')
-    assert.equal(await reorder.evaluate(() => JSON.parse(localStorage.getItem('brunch-variants') || '{}')['4']), 'Šunka a sýr')
+    assert.equal(await reorder.evaluate(() => JSON.parse(sessionStorage.getItem('brunch-variants') || '{}')['4']), 'Šunka a sýr')
     checks.push('Reorder never overwrites another variant already in the basket')
 
     const sharedCart = await newPage()

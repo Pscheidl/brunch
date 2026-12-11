@@ -15,6 +15,8 @@ use leptos::{html, prelude::*, task::spawn_local};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod cart_storage;
+
 #[component]
 pub fn App() -> impl IntoView {
     view! { <Home/> }
@@ -98,6 +100,7 @@ struct Shop {
     pickup: RwSignal<bool>,
     pickup_selection: RwSignal<Option<catalog::PickupSettings>>,
     cart: RwSignal<Cart>,
+    remember_cart: RwSignal<Option<bool>>,
     products: RwSignal<Vec<Product>>,
     settings: RwSignal<Settings>,
     options: RwSignal<DeliveryOptions>,
@@ -191,7 +194,7 @@ fn stored_order_attempt() -> Option<(String, String)> {
                     .is_ok_and(|value| value.is_object())
         })
 }
-fn storage_set(key: &str, value: Option<&str>, session: bool) {
+fn storage_set(key: &str, value: Option<&str>, session: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
         if let Ok(Some(storage)) = if session {
@@ -199,15 +202,16 @@ fn storage_set(key: &str, value: Option<&str>, session: bool) {
         } else {
             window.local_storage()
         } {
-            if let Some(value) = value {
-                let _ = storage.set_item(key, value);
-            } else {
-                let _ = storage.remove_item(key);
+            return match value {
+                Some(value) => storage.set_item(key, value),
+                None => storage.remove_item(key),
             }
+            .is_ok();
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = (key, value, session);
+    false
 }
 fn new_key() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
@@ -1137,6 +1141,7 @@ fn Home() -> impl IntoView {
         pickup: RwSignal::new(false),
         pickup_selection: RwSignal::new(None),
         cart: RwSignal::new(Cart::new()),
+        remember_cart: RwSignal::new(None),
         products: RwSignal::new(Vec::new()),
         settings: RwSignal::new(Settings::default()),
         options: RwSignal::new(DeliveryOptions::default()),
@@ -1192,6 +1197,7 @@ fn Home() -> impl IntoView {
         if let Ok(timer) = set_interval_with_handle(
             move || {
                 shop.check_delivery_date();
+                shop.refresh_remember_cart();
                 if shop.user.get_untracked().is_some()
                     && shop.account_dialog.get().is_some_and(|d| d.open())
                 {
@@ -1202,9 +1208,13 @@ fn Home() -> impl IntoView {
         ) {
             on_cleanup(move || timer.clear());
         }
+        let listener =
+            window_event_listener_untyped("storage", move |_| shop.refresh_remember_cart());
+        on_cleanup(move || listener.remove());
         for event in ["focus", "pageshow", "visibilitychange"] {
             let listener = window_event_listener_untyped(event, move |_| {
                 shop.check_delivery_date();
+                shop.refresh_remember_cart();
                 if event == "pageshow"
                     && shop.payment_activity.get_untracked().is_redirecting()
                     && !shop.submitting.get_untracked()
@@ -1239,14 +1249,7 @@ fn Home() -> impl IntoView {
         if restored.get_untracked() {
             return;
         }
-        if let Some(value) = storage_get("brunch-cart-v2", false) {
-            shop.cart.set(catalog::parse_cart(&value));
-        }
-        if let Some(v) = storage_get("brunch-variants", false)
-            .and_then(|v| serde_json::from_str::<BTreeMap<i64, String>>(&v).ok())
-        {
-            shop.variants.set(v);
-        }
+        shop.restore_cart();
         shop.attempt.set(stored_order_attempt());
         if let Some(draft) = storage_get("brunch-checkout-draft", true)
             .and_then(|v| serde_json::from_str::<CheckoutDraft>(&v).ok())
@@ -1331,20 +1334,11 @@ fn Home() -> impl IntoView {
                 shop.team_order_id.set(None);
                 shop.team_revision.set(None);
             }
-            storage_set(
-                "brunch-cart-v2",
-                Some(&serde_json::to_string(&shop.cart.get()).unwrap_or_default()),
-                false,
-            );
+            shop.save_cart();
         }
     });
     Effect::new(move |_| {
         if restored.get() {
-            storage_set(
-                "brunch-variants",
-                Some(&serde_json::to_string(&shop.variants.get()).unwrap_or_default()),
-                false,
-            );
             let draft = CheckoutDraft::read(shop);
             if shop.confirmation.get().is_none() && !shop.cart.get().is_empty() {
                 storage_set(
@@ -1897,6 +1891,49 @@ fn CheckoutStepper(shop: Shop) -> impl IntoView {
     view! {<ol class="checkout-stepper" aria-label="Kroky objednávky" hidden=move ||shop.step.get()==3>{[(0,"Košík"),(1,"Převzetí"),(2,"Potvrzení")].into_iter().map(move |(step,label)|view! {<li class:current=move ||shop.step.get()==step class:complete={move ||shop.step.get()>step}><button type="button" disabled={move ||step>=shop.step.get() ||shop.submitting.get()} aria-current=move ||(shop.step.get()==step).then_some("step") on:click=move |_|shop.go(step)><span class="step-dot">{step+1}</span><span>{label}</span></button></li>}).collect_view()}</ol>}
 }
 #[component]
+fn CartMemory(shop: Shop) -> impl IntoView {
+    let editing = RwSignal::new(false);
+    let choosing = move || shop.remember_cart.get().is_none() || editing.get();
+    let heading = NodeRef::<html::H3>::new();
+    let focus_heading = move || {
+        request_animation_frame(move || {
+            if let Some(heading) = heading.get() {
+                let _ = heading.focus();
+            }
+        });
+    };
+    let choose = move |remember| {
+        shop.set_remember_cart(remember);
+        editing.set(false);
+        focus_heading();
+    };
+
+    view! {
+        <section class="cart-memory" aria-labelledby="cart-memory-heading">
+            <div class="cart-memory-heading">
+                <h3 id="cart-memory-heading" node_ref=heading tabindex="-1">{move || {
+                    if choosing() {
+                        "Zapamatovat košík na příště?"
+                    } else if shop.remember_cart.get() == Some(true) {
+                        "Košík se uchovává až 7 dní."
+                    } else {
+                        "Košík zůstává jen v této kartě."
+                    }
+                }}</h3>
+                <button type="button" class="text-button" hidden=choosing
+                    on:click=move |_| { editing.set(true); focus_heading(); }>"Změnit volbu"</button>
+            </div>
+            <div hidden=move || !choosing()>
+                <p id="cart-memory-help">"Během nákupu se košík uchovává v této kartě. Pokud souhlasíte, tento prohlížeč si vybrané zboží a jeho varianty zapamatuje až na 7 dní."</p>
+                <div class="cart-memory-actions" role="group" aria-labelledby="cart-memory-heading" aria-describedby="cart-memory-help">
+                    <button type="button" class="button secondary" on:click=move |_| choose(true)>"Přijmout"</button>
+                    <button type="button" class="button secondary" on:click=move |_| choose(false)>"Odmítnout"</button>
+                </div>
+            </div>
+        </section>
+    }
+}
+#[component]
 fn CartDialog(shop: Shop) -> impl IntoView {
     let d = shop.details;
     let unresolved = Memo::new(move |_| shop.attempt_before_payment_change().is_some());
@@ -1958,7 +1995,8 @@ fn CartDialog(shop: Shop) -> impl IntoView {
                     <section data-checkout-step="cart" hidden=move ||shop.step.get()!=0 aria-label="Obsah košíku">
                         <Show when=move ||!shop.pickup.get() && shop.settings.get().free_delivery_from_cents.is_some()><div class="free-delivery"><Icon name="truck"/><p>{move ||{let limit=shop.settings.get().free_delivery_from_cents.unwrap_or(0);if shop.subtotal()>=limit {"Doručení máte od nás. Dobrou chuť!".into()} else {format!("Ještě {} a doručení máte zdarma.",money(limit.saturating_sub(shop.subtotal())))}}}</p><progress max=move ||shop.settings.get().free_delivery_from_cents.unwrap_or(1).max(1) value=move ||shop.subtotal() aria-label="Do dopravy zdarma"/></div></Show>
                         <FulfillmentChoice shop prefix="cart"/><PickupDetails shop/><div class="cart-items"><For each={move ||shop.products.get().into_iter().filter(|p|shop.count(p.id)>0).collect::<Vec<_>>()} key=|p|(p.id,p.version,p.price_cents) children=move |p|view! {<article class="cart-item"><div class="cart-item-photo photo-frame" role="img" aria-label=p.name.clone()>{product_image(&p)}</div><div class="cart-item-info"><h3>{p.name.clone()}</h3>{p.banquet.then(||view!{<small class="banquet-product-label">"Banketní pečivo"</small>})}<VariantSelector id=p.id shop/><p>{p.weight}" · "{money(p.price_cents)}" / ks"</p><div class="cart-item-actions"><QuantityControl id=p.id shop/><button class="text-button" aria-label=format!("Odebrat celou položku: {}",p.name) disabled=move ||shop.submitting.get() on:click=move |_|shop.set_quantity(p.id,0)>"Odebrat"</button><strong>{move ||money(p.price_cents.saturating_mul(i64::from(shop.count(p.id))))}</strong></div></div></article>}/></div>
-                        <CartTotals shop/><button class="button primary full-width" disabled=move ||!shop.ready.get() ||!shop.banquet_can_continue() on:click=move |_|{if shop.banquet_can_continue(){shop.go(1);}}>{move ||if shop.pickup.get() {"Pokračovat k osobnímu odběru"}else{"Pokračovat k doručení"}}<Icon/></button><p class="checkout-reassurance"><Icon name="check"/>"Bez přihlašování. Za pár chvil hotovo."</p><CartSuggestions shop/>
+                        <CartTotals shop/><button class="button primary full-width" disabled=move ||!shop.ready.get() ||!shop.banquet_can_continue() on:click=move |_|{if shop.banquet_can_continue(){shop.go(1);}}>{move ||if shop.pickup.get() {"Pokračovat k osobnímu odběru"}else{"Pokračovat k doručení"}}<Icon/></button><p class="checkout-reassurance"><Icon name="check"/>"Bez přihlašování. Za pár chvil hotovo."</p>
+                        <CartMemory shop/><CartSuggestions shop/>
                     </section>
                     <section data-checkout-step="delivery" hidden=move ||shop.step.get()!=1 aria-label="Údaje pro převzetí">
                         <div class="checkout-guest"><span class="checkout-guest-icon"><Icon name="person"/></span><div><strong>{move ||if shop.user.get().is_some() {"Jste přihlášeni"} else {"Nakoupíte i bez přihlášení"}}</strong><span>"Objednávky ukládáme k zadanému e-mailu. První objednávkou vám automaticky vytvoříme účet bez hesla."</span></div></div>
