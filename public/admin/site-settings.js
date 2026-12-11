@@ -75,7 +75,9 @@ async function siteSettingsPage() {
       field('Veřejný kontaktní telefon', 'public_contact_phone', settings.public_contact_phone || '', { type: 'tel', maxlength: 40 }),
       field('Oblast rozvozu pro zákazníky', 'delivery_area_label', settings.delivery_area_label || '', { maxlength: 200, full: true, placeholder: 'Například Praha 1 až 5', hint: 'Krátký srozumitelný popis. Skutečnou dostupnost stále určují povolená PSČ v sekci Oblasti rozvozu.' })
     )),
-  el('section', { class: 'site-settings-section' }, el('h2', {}, 'Google Analytics 4'), analytics),
+  el('section', { class: 'site-settings-section' }, el('h2', {}, 'Google Analytics 4'), analytics,
+    el('p', { class: 'hint' }, 'Pro ověření otevřete obchod a v nastavení cookies zvolte Povolit měření. Návštěvu najdete v GA4 v přehledu V reálném čase. Značka běží v samostatném rámci. K její kontrole v Chromu použijte ',
+      el('a', { href: 'https://support.google.com/tagmanager/answer/10039345?hl=cs', target: '_blank', rel: 'noopener noreferrer' }, 'rozšíření Tag Assistant'), '.')),
   el('div', { class: 'actions' }, reset, submit))
 
   function updatePreview() {

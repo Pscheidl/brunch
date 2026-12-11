@@ -45,8 +45,11 @@ export function clearAnalyticsCookies() {
   try {
     for (const cookie of document.cookie.split(';')) {
       const name = cookie.trim().split('=')[0]
-      if (/^brunch_ga(?:_[A-Z0-9_-]+)?$/i.test(name)) {
-        document.cookie = name + '=; Path=/; Max-Age=0; SameSite=Lax'
+      if (/^(?:brunch_ga|_ga)(?:_[A-Z0-9_-]+)?$/i.test(name)) {
+        const expire = name + '=; Path=/; Max-Age=0; SameSite=Lax'
+        document.cookie = expire
+        // Early versions of the Google loader also wrote domain-scoped GA cookies.
+        document.cookie = expire + '; Domain=' + location.hostname
       }
     }
   } catch { /* Cookie access may be disabled in the browser. */ }

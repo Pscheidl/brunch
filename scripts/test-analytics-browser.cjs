@@ -110,6 +110,24 @@ async function main() {
     await admin.reload()
     assert.equal(await admin.getByLabel('ID měření', { exact: true }).inputValue(), id)
 
+    // The server-rendered catalog can receive visitors before the interactive shop starts.
+    const early = await fixture(browser, 1280)
+    try {
+      await early.context.route(url => url.pathname.endsWith('.wasm') ||
+        ['/api/products', '/api/settings', '/api/delivery-options'].includes(url.pathname),
+      route => route.abort('failed'))
+      await visit(early.page, '/')
+      assert.equal(await early.page.locator('#client-content').count(), 0)
+      assert.equal(early.google.length, 0)
+      await early.page.getByRole('button', { name: 'Odmítnout', exact: true }).click()
+      assert.equal(early.google.length, 0)
+      await early.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).click()
+      await pageView(early, () => early.page.getByRole('button', { name: 'Povolit měření', exact: true }).click(), '/')
+      await pageView(early, () => early.page.reload(), '/')
+      assert.equal(await early.page.locator('#client-content').count(), 0)
+      assert.deepEqual(early.unexpected, [])
+    } finally { await early.context.close() }
+
     const shop = desktop.page
     const landing = '/?utm_source=newsletter&utm_medium=email&utm_campaign=prosinec&misc=' + marker
     const response = await visit(shop, landing, { referer: base + '/customer/?invoice=' + marker })
@@ -129,7 +147,12 @@ async function main() {
     const commands = await frame.evaluate(() => Array.from(window.dataLayer, item => Array.from(item)))
     const config = commands.find(c => c[0] === 'config' && c[1] === id)
     assert.equal(config?.[2]?.send_page_view, false, 'Automatic page views would duplicate explicit events')
-    assert.equal(config[2].cookie_prefix, 'brunch')
+    const defaultsIndex = commands.findIndex(c => c[0] === 'set')
+    assert(defaultsIndex >= 0 && defaultsIndex < commands.findIndex(c => c[0] === 'js'))
+    assert.equal(commands[defaultsIndex][1].send_page_view, false)
+    assert.equal(commands[defaultsIndex][1].page_location, base + '/')
+    assert.equal(commands[defaultsIndex][1].cookie_prefix, 'brunch')
+    assert.equal(await frame.evaluate(() => typeof window.gtag), 'function')
     await desktop.context.addCookies([{ name: 'brunch_ga', value: 'test-client-id', url: base }])
     assert(!JSON.stringify(commands).includes(marker), 'Private metadata leaked into tag configuration')
     const frameResponse = await desktop.context.request.get(frameUrl, { maxRedirects: 0 })
@@ -165,10 +188,13 @@ async function main() {
     await pageView(mobile, () => mobile.page.getByRole('button', { name: 'Povolit měření', exact: true }).click(), '/')
     await mobile.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).click()
     const beforeWithdrawal = mobile.google.length
+    await mobile.context.addCookies([{ name: '_ga', value: 'legacy-fixture', url: base },
+      { name: '_ga_TEST123456', value: 'legacy-fixture', url: base }])
     await reject.click()
     await idle(mobile.page)
     assert.equal(mobile.google.length, beforeWithdrawal)
     assert(!mobile.page.frame({ url: frameUrl }), 'Withdrawing consent must remove the Google tag')
+    assert(!(await mobile.context.cookies()).some(c => c.name === '_ga' || c.name === '_ga_TEST123456'))
     await quietPage(mobile, '/')
 
     await saveId(admin, '')

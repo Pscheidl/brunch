@@ -19,6 +19,7 @@ const HOME_DESCRIPTION: &str = "Poctivé houstičky z pekárny Mysterium Gaudi p
 const HEAD_START: &str = "<!--seo-head-start-->";
 const HEAD_END: &str = "<!--seo-head-end-->";
 const CONTENT: &str = "<!--server-content-->";
+const ANALYTICS_ATTRIBUTE: &str = "data-analytics-measurement-id=\"\"";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -52,6 +53,7 @@ impl Product {
 
 #[derive(FromRow)]
 struct Site {
+    google_analytics_measurement_id: String,
     hero_image: String,
     hero_image_alt: String,
     delivery_area_label: String,
@@ -141,7 +143,22 @@ async fn storefront(State(state): State<AppState>, RawQuery(query): RawQuery) ->
         Ok(id) => id,
         Err(()) => return error_page(StatusCode::NOT_FOUND),
     };
-    match render(&state, id).await {
+    let private_entry = url::form_urlencoded::parse(
+        query.as_deref().unwrap_or_default().as_bytes(),
+    )
+    .any(|(key, _)| {
+        matches!(
+            key.as_ref(),
+            "login_token"
+                | "signin"
+                | "payment_return"
+                | "checkout"
+                | "invite"
+                | "token"
+                | "invoice"
+        )
+    });
+    match render(&state, id, private_entry).await {
         Ok(Some(html)) => ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response(),
         Ok(None) => error_page(StatusCode::NOT_FOUND),
         Err(error) => {
@@ -151,14 +168,18 @@ async fn storefront(State(state): State<AppState>, RawQuery(query): RawQuery) ->
     }
 }
 
-async fn render(state: &AppState, id: Option<i64>) -> ApiResult<Option<String>> {
+async fn render(
+    state: &AppState,
+    id: Option<i64>,
+    private_entry: bool,
+) -> ApiResult<Option<String>> {
     let products: Vec<Product> = sqlx::query_as("SELECT id,name,description,category,weight,price_cents,ingredients,allergens,images,stock,minimum_quantity,banquet,variants FROM catalog_products WHERE active ORDER BY position")
         .fetch_all(&state.pool).await?;
     let selected = id.and_then(|id| products.iter().find(|p| p.id == id));
     if id.is_some() && selected.is_none() {
         return Ok(None);
     }
-    let site: Site = sqlx::query_as("SELECT s.hero_image,s.hero_image_alt,s.delivery_area_label,s.public_contact_email,s.public_contact_phone,p.enabled,p.name,p.street,p.city,p.postal_code,p.instructions,p.parking_free,p.slots,b.banquet_minimum_quantity FROM site_settings s CROSS JOIN pickup_settings p CROSS JOIN shop_settings b WHERE s.id=1 AND p.id=1 AND b.id=1")
+    let site: Site = sqlx::query_as("SELECT s.google_analytics_measurement_id,s.hero_image,s.hero_image_alt,s.delivery_area_label,s.public_contact_email,s.public_contact_phone,p.enabled,p.name,p.street,p.city,p.postal_code,p.instructions,p.parking_free,p.slots,b.banquet_minimum_quantity FROM site_settings s CROSS JOIN pickup_settings p CROSS JOIN shop_settings b WHERE s.id=1 AND p.id=1 AND b.id=1")
         .fetch_one(&state.pool).await?;
     let template =
         tokio::fs::read_to_string(std::path::Path::new(&state.config.dist_dir).join("index.html"))
@@ -233,6 +254,18 @@ async fn render(state: &AppState, id: Option<i64>) -> ApiResult<Option<String>> 
             "Chybí veřejný obsah šablony",
         ));
     }
+    let before = if private_entry || site.google_analytics_measurement_id.is_empty() {
+        before.to_owned()
+    } else {
+        before.replacen(
+            ANALYTICS_ATTRIBUTE,
+            &format!(
+                "data-analytics-measurement-id=\"{}\"",
+                escape(&site.google_analytics_measurement_id)
+            ),
+            1,
+        )
+    };
     Ok(Some(format!(
         "{before}{head}{}",
         after.replacen(CONTENT, &content, 1)
@@ -301,7 +334,7 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
             escape(&site.public_contact_phone)
         );
     }
-    html.push_str("</section></main><footer class=\"site-footer page-width\"><p>Brunch Era · Dobrá pauza začíná tady.</p><a href=\"/obchodni-podminky/\">Obchodní podmínky</a></footer></div>");
+    html.push_str("</section></main><footer class=\"site-footer page-width\"><p>Brunch Era · Dobrá pauza začíná tady.</p><a href=\"/obchodni-podminky/\">Obchodní podmínky</a><button type=\"button\" data-analytics-settings>Nastavení cookies</button></footer></div>");
     html
 }
 

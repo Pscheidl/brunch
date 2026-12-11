@@ -13,15 +13,18 @@ function stop() {
 function start(measurementId, page, referrer, title) {
   id = measurementId
   window.dataLayer = []
+  window.gtag = gtag
   gtag('consent', 'default', {
     analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied'
   })
-  gtag('js', new Date())
-  gtag('config', id, {
+  // Apply defaults before initialization so the loader never tracks its own frame URL.
+  gtag('set', {
     send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false,
     allow_user_provided_data_signals: false, cookie_domain: 'none', cookie_prefix: 'brunch',
     cookie_expires: lifetime, cookie_update: false, page_location: page, page_referrer: referrer, page_title: title
   })
+  gtag('js', new Date())
+  gtag('config', id, { send_page_view: false })
   const tag = document.createElement('script')
   tag.async = true
   tag.referrerPolicy = 'no-referrer'

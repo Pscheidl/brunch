@@ -241,6 +241,62 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn analytics_configuration_is_in_public_html_before_the_storefront_loads() {
+    let app = TestApp::new().await;
+    let attribute = "data-analytics-measurement-id";
+    let id = "G-SSR123456";
+    let product = app.product("Houstička", true).await;
+    let empty = format!("{attribute}=\"\"");
+    assert!(app.get("/").await.text().await.unwrap().contains(&empty));
+    sqlx::query("UPDATE site_settings SET google_analytics_measurement_id=$1 WHERE id=1")
+        .bind(id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    for path in [
+        "/".to_owned(),
+        format!("/?product={product}&utm_source=test&measurement_id=G-UNTRUSTED"),
+    ] {
+        let html = app.get(&path).await.text().await.unwrap();
+        let root = html
+            .split_once("<html ")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .0;
+        assert!(root.contains(&format!("{attribute}=\"{id}\"")), "{path}");
+        assert!(!html.contains("G-UNTRUSTED"));
+        assert!(
+            !html.contains("googletagmanager.com"),
+            "Loading the tag still requires consent"
+        );
+    }
+    for path in [
+        "/?login_token=private",
+        "/?payment_return=private",
+        "/?signin=team",
+        "/?checkout=1",
+        "/?%74oken=private",
+        "/admin/",
+        "/customer/",
+        "/team/",
+    ] {
+        assert!(
+            !app.get(path).await.text().await.unwrap().contains(id),
+            "{path}"
+        );
+    }
+    sqlx::query("UPDATE site_settings SET google_analytics_measurement_id='' WHERE id=1")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert!(app.get("/").await.text().await.unwrap().contains(&empty));
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn product_pages_have_specific_metadata_and_reject_nonexistent_products() {
     let app = TestApp::new().await;
     let active = app.product("Sýrová houstička", true).await;

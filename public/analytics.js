@@ -100,8 +100,9 @@ function run() {
     }
     if (!frame) {
       frame = document.createElement('iframe')
-      frame.hidden = true
       frame.dataset.analyticsFrame = ''
+      frame.tabIndex = -1
+      frame.setAttribute('aria-hidden', 'true')
       frame.title = 'Google Analytics'
       frame.referrerPolicy = 'no-referrer'
       frame.src = '/analytics/frame.html'
