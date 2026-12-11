@@ -78,9 +78,17 @@ async function run(browser, base, name, options = {}) {
         'Jsme rodinná řemeslná pekárna.',
         'Naše pečivo má čisté složení, zakládáme si na kvalitě a pečeme bez jakýchkoliv pekařských směsí či aditiv. Mouku odebíráme přímo od mlynáře.',
         'Ke kynutí využíváme pouze to, co naše babičky a dědečci… čas.'
-      ].join('\n'),
+      ].join(' '),
       'Poctivý základ svačin, doplněný čerstvými surovinami.'
     ])
+    if (viewport.width >= 1000) {
+      const lineCount = await page.locator('.hero-closing-sentence').evaluate(sentence => {
+        const range = document.createRange()
+        range.selectNodeContents(sentence)
+        return range.getClientRects().length
+      })
+      assert.equal(lineCount, 1, 'closing sentence fits on one line on desktop')
+    }
     const geometry = await page.evaluate(() => {
       const box = selector => {
         const rect = document.querySelector(selector).getBoundingClientRect()
