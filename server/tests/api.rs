@@ -247,6 +247,74 @@ async fn site_settings_validate_uploads_authorization_and_concurrent_updates() {
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn analytics_measurement_id_validates_publishes_and_survives_older_admin_forms() {
+    const ADMIN: &str = "/api/admin/site-settings";
+    const FIELD: &str = "google_analytics_measurement_id";
+    let app = TestApp::new().await;
+    let guest = app.client();
+    let admin = app.login("admin@example.test").await;
+    let mut input = app.get(&admin, ADMIN).await;
+    assert_eq!(input[FIELD], "");
+    assert_eq!(app.get(&guest, "/api/settings").await[FIELD], "");
+
+    input[FIELD] = json!(" g-a1b2c3x9 ");
+    let expected = "G-A1B2C3X9";
+    let saved = app
+        .call(&admin, Method::PUT, ADMIN, Some(&input), StatusCode::OK)
+        .await;
+    assert_eq!(saved[FIELD], expected);
+    assert_eq!(app.get(&guest, "/api/settings").await[FIELD], expected);
+
+    let overlong = format!("G-{}", "A".repeat(63));
+    for invalid in [
+        "123456789",
+        "UA-123456-1",
+        "G-",
+        "G-12 34",
+        "G-ÅB",
+        "G-X&tag=1",
+        "https://example.test/gtag.js",
+        "<script>gtag()</script>",
+        &overlong,
+    ] {
+        let mut bad = saved.clone();
+        bad[FIELD] = json!(invalid);
+        app.call(
+            &admin,
+            Method::PUT,
+            ADMIN,
+            Some(&bad),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    assert_eq!(app.get(&admin, ADMIN).await, saved);
+
+    let mut old_form = saved;
+    old_form.as_object_mut().unwrap().remove(FIELD);
+    old_form["delivery_area_label"] = json!("Liberec");
+    let kept = app
+        .call(&admin, Method::PUT, ADMIN, Some(&old_form), StatusCode::OK)
+        .await;
+    assert_eq!(kept[FIELD], expected);
+    let legacy = json!({"hero_image":"", "hero_image_alt":"", "version":kept["version"]});
+    let mut current = app
+        .call(&admin, Method::PUT, ADMIN, Some(&legacy), StatusCode::OK)
+        .await;
+    assert_eq!(current[FIELD], expected);
+    assert_eq!(current["delivery_area_label"], "Liberec");
+
+    current[FIELD] = json!("");
+    let cleared = app
+        .call(&admin, Method::PUT, ADMIN, Some(&current), StatusCode::OK)
+        .await;
+    assert_eq!(cleared[FIELD], "");
+    assert_eq!(app.get(&guest, "/api/settings").await[FIELD], "");
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn public_contacts_validate_publish_preserve_legacy_updates_and_conflict() {
     let app = TestApp::new().await;
     let guest = app.client();
@@ -1139,12 +1207,13 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
     let banquet_defaults: (bool, i32) = sqlx::query_as("SELECT (SELECT bool_and(NOT banquet) FROM products),banquet_minimum_quantity FROM shop_settings WHERE id=1")
         .fetch_one(&pool).await.unwrap();
     assert_eq!(banquet_defaults, (true, 30));
-    let site_defaults: (i32, String, i64) =
-        sqlx::query_as("SELECT id,hero_image,version FROM site_settings")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(site_defaults, (1, String::new(), 1));
+    let site_defaults: (i32, String, i64, String) = sqlx::query_as(
+        "SELECT id,hero_image,version,google_analytics_measurement_id FROM site_settings",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(site_defaults, (1, String::new(), 1, String::new()));
     let recipients: Vec<String> =
         sqlx::query_scalar("SELECT additional_order_emails FROM shop_settings WHERE id=1")
             .fetch_one(&pool)

@@ -1,4 +1,4 @@
-// Local, mocked browser checks for homepage photograph settings. No production requests.
+// Local, mocked browser checks for site settings. No production requests.
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
@@ -40,7 +40,14 @@ async function main() {
     const url = new URL(request.url())
     const reply = (json, status = 200) => route.fulfill({ status, json })
     if (url.pathname === '/api/auth/me') return reply({ user: { id: 'admin', email: 'admin@example.test', is_admin: true } })
-    if (url.pathname === '/api/admin/settings') return reply({ delivery_fee_cents: 4900, free_delivery_from_cents: 35000, order_email: 'orders@example.test', additional_order_emails: [], delivery_slots: ['07:00–09:00'], banquet_minimum_quantity: 30, version: 1 })
+    if (url.pathname === '/api/admin/settings') {
+      if (request.method() === 'PUT') {
+        const payload = request.postDataJSON()
+        assert(!Object.hasOwn(payload, 'google_analytics_measurement_id'))
+        return reply({ ...payload, version: payload.version + 1 })
+      }
+      return reply({ delivery_fee_cents: 4900, free_delivery_from_cents: 35000, order_email: 'orders@example.test', additional_order_emails: [], delivery_slots: ['07:00–09:00'], banquet_minimum_quantity: 30, version: 1 })
+    }
     if (url.pathname === '/api/admin/site-settings') {
       if (request.method() === 'GET') return reply(settings)
       const payload = request.postDataJSON()
@@ -63,6 +70,7 @@ async function main() {
   const input = () => page.getByLabel('Nahrát hlavní fotografii', { exact: true })
   const preview = () => page.locator('.hero-settings-preview img')
   const description = () => page.getByLabel('Popis hlavní fotografie', { exact: true })
+  const measurement = page.getByLabel('ID měření', { exact: true })
   const beginUpload = async () => {
     const started = new Promise(resolve => { uploadStarted = resolve })
     await input().setInputFiles(path.join(root, 'images/brunch-spread.webp'))
@@ -79,6 +87,16 @@ async function main() {
     assert.equal(await preview().getAttribute('src'), defaultImage)
     assert.equal(await description().getAttribute('maxlength'), '500')
     assert.equal(await description().evaluate(node => node.readOnly), true)
+    assert.equal(await measurement.inputValue(), '', 'Legacy responses default to analytics disabled')
+    for (const invalid of ['<script>', 'G-' + 'Z'.repeat(63), 'AW-12345']) {
+      await measurement.fill(invalid)
+      await page.getByRole('button', { name: 'Uložit a zveřejnit', exact: true }).click()
+      await page.getByRole('alert').getByText('Zadejte ID měření ve tvaru', { exact: false }).waitFor()
+    }
+    await measurement.fill('  g-shop123  ')
+    await page.getByRole('button', { name: 'Uložit minimum banketního pečiva' }).click()
+    await page.getByText('Minimum banketního pečiva bylo uloženo.').waitFor()
+    assert.equal(await measurement.inputValue(), '  g-shop123  ', 'Saving banquet settings preserves the analytics draft')
     assert.equal(saves.length, 0)
 
     await input().evaluate(node => {
@@ -115,7 +133,11 @@ async function main() {
     assert.equal(await preview().getAttribute('alt'), 'Čerstvé pečivo a ovoce na stole')
     assert.equal((await save()).status(), 200)
     await page.getByText('Nastavení webu bylo zveřejněno.', { exact: true }).waitFor()
-    assert.deepEqual(saves[0], { ...contacts, hero_image: customImage, hero_image_alt: 'Čerstvé pečivo a ovoce na stole', version: 1 })
+    assert.deepEqual(saves[0], { ...contacts, google_analytics_measurement_id: 'G-SHOP123', hero_image: customImage, hero_image_alt: 'Čerstvé pečivo a ovoce na stole', version: 1 })
+    await page.reload()
+    assert.equal(await measurement.inputValue(), 'G-SHOP123')
+    const changedId = 'G-' + 'B'.repeat(62)
+    await measurement.fill(changedId)
 
     await page.getByRole('button', { name: 'Použít výchozí fotografii', exact: true }).click()
     assert.equal(await preview().getAttribute('src'), defaultImage)
@@ -123,7 +145,7 @@ async function main() {
     assert.equal(saves.length, 1, 'Reset is only a draft until saved')
     assert.equal((await save()).status(), 200)
     await page.getByText('Nastavení webu bylo zveřejněno.', { exact: true }).waitFor()
-    assert.deepEqual(saves[1], { ...contacts, hero_image: '', hero_image_alt: defaultAlt, version: 2 })
+    assert.deepEqual(saves[1], { ...contacts, google_analytics_measurement_id: changedId, hero_image: '', hero_image_alt: defaultAlt, version: 2 })
 
     const conflictUpload = await beginUpload()
     await conflictUpload({ json: { url: customImage } })
@@ -133,6 +155,7 @@ async function main() {
     await replacementUpload({ json: { url: customImage } })
     await page.getByText('Fotografie je nahraná.', { exact: false }).waitFor()
     assert.equal(await description().inputValue(), 'Rozpracovaný popis fotografie', 'A new upload preserves a custom draft description')
+    await measurement.fill('')
     settings = { ...settings, version: 4 }
     assert.equal((await save()).status(), 409)
     await page.locator('[data-form-error]').getByText('Nastavení mezitím změnil jiný správce.', { exact: false }).waitFor()
@@ -140,6 +163,8 @@ async function main() {
     assert.equal(await description().inputValue(), 'Rozpracovaný popis fotografie')
     assert.equal(await page.locator('#notice').isHidden(), true, 'A stale success notice must not obscure the current conflict')
     assert.equal(settings.hero_image, '', 'A stale save must not change the published image')
+    assert.equal(settings.google_analytics_measurement_id, changedId, 'Version conflicts preserve the published ID')
+    assert.equal(await measurement.inputValue(), '', 'Version conflicts preserve the draft')
     assert.equal(saves[2].version, 3)
     await page.screenshot({ path: path.join(output, 'editor-desktop.png'), fullPage: true })
     for (const width of [390, 320]) {
@@ -147,8 +172,15 @@ async function main() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Editor fits ${width}px`)
       await page.screenshot({ path: path.join(output, `editor-${width}.png`), fullPage: true })
     }
+    await page.reload()
+    assert.equal(await measurement.inputValue(), changedId)
+    await measurement.fill('')
+    assert.equal((await save()).status(), 200)
+    assert.equal(settings.google_analytics_measurement_id, '')
+    await page.reload()
+    assert.equal(await measurement.inputValue(), '', 'Clearing the measurement ID persists')
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ result: 'passed', checks: ['default photo and description', '80 MiB local limit', 'clear old upload error', 'pending upload controls', 'failed upload preserves photo', 'binary upload and cropped preview', 'explicit save', 'draft reset and save', 'custom description preserved on replacement', 'version conflict preserves draft', '390px and 320px layouts', 'no browser errors or deletion requests'], screenshots: output }, null, 2))
+    console.log(JSON.stringify({ result: 'passed', checks: ['legacy analytics settings', 'measurement ID validation and normalization', 'measurement ID save, reload, change and clear', 'independent banquet settings', 'default photo and description', '80 MiB local limit', 'clear old upload error', 'pending upload controls', 'failed upload preserves photo', 'binary upload and cropped preview', 'explicit save', 'draft reset and save', 'custom description preserved on replacement', 'version conflict preserves draft', '390px and 320px layouts', 'no browser errors or deletion requests'], screenshots: output }, null, 2))
   } finally {
     await browser.close()
     await new Promise(resolve => server.close(resolve))

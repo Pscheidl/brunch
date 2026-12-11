@@ -654,6 +654,16 @@ impl Shop {
                         }
                         self.pickup_selection.set(Some(settings.pickup.clone()));
                     }
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(root) = web_sys::window()
+                        .and_then(|w| w.document())
+                        .and_then(|doc| doc.document_element())
+                    {
+                        let _ = root.set_attribute(
+                            "data-analytics-measurement-id",
+                            &settings.google_analytics_measurement_id,
+                        );
+                    }
                     self.settings.set(settings);
                     self.options.set(options);
                     self.ready.set(true);
@@ -1438,7 +1448,7 @@ fn Home() -> impl IntoView {
             <section class="how-section page-width" id="jak-to-funguje" aria-labelledby="how-title"><div class="section-heading"><div><p class="eyebrow">"PAUZA BEZ STAROSTÍ"</p><h2 id="how-title">"Vy máte svůj den. My svačinu."</h2></div></div><div class="steps-grid"><article><span class="step-number">"01"</span><h3>"Vyberte si podle chuti"</h3><p>"Slané, sladké nebo něco do misky. Složení i alergeny najdete u každé svačiny."</p></article><article><span class="step-number">"02"</span><h3>"Vyberte převzetí a termín"</h3><p>{move ||if shop.settings.get().pickup.enabled {"Zvolte doručení na adresu nebo osobní odběr. V kalendáři vyberete den a čas, který vám vyhovuje."} else {"Vyplníte adresu a kontakt pro kurýra. V kalendáři vyberete den a čas, který vám vyhovuje."}}</p></article><article><span class="step-number">"03"</span><h3>"Platba objednávky"</h3><p>{move ||if shop.ready.get() {shop.settings.with(Settings::payment_description)} else {"Dostupné způsoby platby se zobrazí v košíku."}}</p></article></div></section>
         </main>
         <ContactDetails shop/>
-        <footer class="site-footer page-width"><Brand class="brand footer-brand"/><p>"Dobrá pauza začíná tady."</p><button class="text-button" on:click=move |_|shop.open_account()>"Můj účet a objednávky"</button><a class="terms-link" href="/obchodni-podminky/">"Obchodní podmínky"</a><a class="admin-link" href="/admin/">"Administrace"</a><span>"2026"</span></footer>
+        <footer class="site-footer page-width"><Brand class="brand footer-brand"/><p>"Dobrá pauza začíná tady."</p><button class="text-button" on:click=move |_|shop.open_account()>"Můj účet a objednávky"</button><a class="terms-link" href="/obchodni-podminky/">"Obchodní podmínky"</a><button type="button" data-analytics-settings="">"Nastavení cookies"</button><a class="admin-link" href="/admin/">"Administrace"</a><span>"2026"</span></footer>
         <div class="mobile-cart" class:has-items={move ||catalog::quantity(&shop.cart.get())>0}><button class="button primary" on:click=move |_|shop.open_cart()><span><Icon name="bag"/>"Zobrazit košík"<span class="cart-count">{move ||catalog::quantity(&shop.cart.get())}</span></span><strong>{move ||if shop.ready.get() {money(shop.total())} else {"Načítáme…".into()}}<Icon/></strong></button></div>
         <div class="sr-only" aria-live="polite" aria-atomic="true">{move ||shop.announcement.get()}</div>
         <DeliveryDialog shop/><ProductDialog shop/><CartDialog shop/><AccountDialog shop/>
@@ -2363,6 +2373,9 @@ fn set_product_url(id: Option<i64>, push: bool) {
                     } else {
                         h.replace_state_with_url(&wasm_null(), "", Some(&url.href()))
                     };
+                    if let Ok(event) = web_sys::Event::new("brunch:public-page") {
+                        let _ = w.dispatch_event(&event);
+                    }
                 }
             }
         }

@@ -75,6 +75,8 @@ pub struct Settings {
     pub cash_on_delivery_enabled: bool,
     pub online_payment_environment: Option<String>,
     #[serde(default)]
+    pub google_analytics_measurement_id: String,
+    #[serde(default)]
     pub hero_image: String,
     #[serde(default)]
     pub hero_image_alt: String,
@@ -149,6 +151,7 @@ impl Default for Settings {
             card_on_delivery_enabled: false,
             cash_on_delivery_enabled: false,
             online_payment_environment: None,
+            google_analytics_measurement_id: String::new(),
             hero_image: String::new(),
             hero_image_alt: String::new(),
             public_contact_email: String::new(),

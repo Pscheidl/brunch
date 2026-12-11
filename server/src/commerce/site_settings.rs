@@ -26,6 +26,7 @@ pub(super) struct SiteSettings {
     pub(super) seller_address: String,
     pub(super) seller_ico: String,
     pub(super) delivery_area_label: String,
+    pub(super) google_analytics_measurement_id: String,
     version: i64,
 }
 
@@ -41,12 +42,27 @@ struct SiteSettingsInput {
     seller_address: Option<String>,
     seller_ico: Option<String>,
     delivery_area_label: Option<String>,
+    google_analytics_measurement_id: Option<String>,
 }
 
 pub(super) async fn read(pool: &PgPool) -> ApiResult<SiteSettings> {
     Ok(sqlx::query_as("SELECT * FROM site_settings WHERE id=1")
         .fetch_one(pool)
         .await?)
+}
+
+fn normalize_measurement_id(value: &str) -> ApiResult<String> {
+    let id = value.trim().to_ascii_uppercase();
+    if id.is_empty() {
+        return Ok(id);
+    }
+    let suffix = id.strip_prefix("G-").unwrap_or_default();
+    if id.len() > 64 || suffix.is_empty() || !suffix.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(ApiError::bad_request(
+            "Zadejte měřicí ID Google Analytics ve formátu G-XXXXXXXXXX.",
+        ));
+    }
+    Ok(id)
 }
 
 async fn admin_settings(
@@ -142,9 +158,15 @@ async fn update_settings(
         200,
         false,
     )?;
+    let measurement_id = input
+        .google_analytics_measurement_id
+        .as_deref()
+        .map(normalize_measurement_id)
+        .transpose()?;
     let updated = sqlx::query_as(
         "UPDATE site_settings SET hero_image=$1,hero_image_alt=$2,version=version+1,updated_at=now(),
-         public_contact_email=$4,public_contact_phone=$5,seller_name=$6,seller_address=$7,seller_ico=$8,delivery_area_label=$9
+         public_contact_email=$4,public_contact_phone=$5,seller_name=$6,seller_address=$7,seller_ico=$8,delivery_area_label=$9,
+         google_analytics_measurement_id=COALESCE($10,google_analytics_measurement_id)
          WHERE id=1 AND version=$3 RETURNING *",
     )
     .bind(input.hero_image)
@@ -156,6 +178,7 @@ async fn update_settings(
     .bind(seller_address)
     .bind(seller_ico)
     .bind(delivery_area_label)
+    .bind(measurement_id)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| {

@@ -13,6 +13,12 @@ async function siteSettingsPage() {
   })
   const altInput = description.querySelector('input')
   altInput.readOnly = !selectedImage
+  const analytics = field('ID měření', 'google_analytics_measurement_id', settings.google_analytics_measurement_id || '', {
+    placeholder: 'G-XXXXXXXXXX', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': 'analytics-id-help',
+    hint: 'ID najdete v Google Analytics v části Administrátor → Datové streamy → Web po výběru datového streamu obchodu. Vymazáním ID a uložením změny měření vypnete.'
+  })
+  const analyticsInput = analytics.querySelector('input')
+  analytics.querySelector('.hint').id = 'analytics-id-help'
   const descriptionHint = description.querySelector('.hint')
   if (!selectedImage) descriptionHint.textContent = 'Výchozí fotografie má vlastní popis. Po nahrání jiné fotografie můžete popis upravit.'
   const image = el('img', { src: selectedImage || defaultImage, alt: altInput.value, width: 1536, height: 1024 })
@@ -33,13 +39,20 @@ async function siteSettingsPage() {
     form.querySelector('[data-form-error]')?.remove()
     const alt = String(data.get('hero_image_alt') || '').trim()
     if (!alt) throw new Error('Doplňte popis hlavní fotografie.')
+    const measurementId = data.get('google_analytics_measurement_id').trim()
+    if (measurementId && !/^g-[a-z0-9]{1,62}$/i.test(measurementId)) {
+      analyticsInput.focus()
+      throw new Error('Zadejte ID měření ve tvaru G- a za ním 1 až 62 písmen bez diakritiky nebo číslic.')
+    }
     saving = true
     updateControls()
     try {
       Object.assign(settings, await api('/api/admin/site-settings', { method: 'PUT', body: JSON.stringify({
         hero_image: selectedImage, hero_image_alt: alt, version: settings.version,
+        google_analytics_measurement_id: measurementId.toUpperCase(),
         ...Object.fromEntries(['public_contact_email', 'public_contact_phone', 'seller_name', 'seller_address', 'seller_ico', 'delivery_area_label'].map(key => [key, String(data.get(key) || '').trim()]))
       }) }))
+      analyticsInput.value = settings.google_analytics_measurement_id || ''
       uploadStatus.textContent = 'Fotografie a údaje webu jsou uložené.'
       notify('Nastavení webu bylo zveřejněno.')
     } finally {
@@ -52,7 +65,7 @@ async function siteSettingsPage() {
   preview,
   el('div', { class: 'field' }, el('label', {}, el('span', {}, 'Nahrát hlavní fotografii'), upload), uploadStatus),
   description,
-  el('section', { class: 'contact-fields' }, el('h2', {}, 'Veřejné kontakty a provozovatel'),
+  el('section', { class: 'site-settings-section' }, el('h2', {}, 'Veřejné kontakty a provozovatel'),
     el('p', { class: 'section-note' }, 'Tyto údaje se zobrazí zákazníkům na webu. Vyplňte skutečné ověřené údaje. Znění obchodních podmínek upravte zvlášť v jejich sekci, aby zůstala zachována historie přijatých verzí.'),
     el('div', { class: 'form-grid' },
       field('Název provozovatele', 'seller_name', settings.seller_name || '', { maxlength: 200 }),
@@ -61,7 +74,9 @@ async function siteSettingsPage() {
       field('Veřejný kontaktní e-mail', 'public_contact_email', settings.public_contact_email || '', { type: 'email', maxlength: 254 }),
       field('Veřejný kontaktní telefon', 'public_contact_phone', settings.public_contact_phone || '', { type: 'tel', maxlength: 40 }),
       field('Oblast rozvozu pro zákazníky', 'delivery_area_label', settings.delivery_area_label || '', { maxlength: 200, full: true, placeholder: 'Například Praha 1 až 5', hint: 'Krátký srozumitelný popis. Skutečnou dostupnost stále určují povolená PSČ v sekci Oblasti rozvozu.' })
-    )), el('div', { class: 'actions' }, reset, submit))
+    )),
+  el('section', { class: 'site-settings-section' }, el('h2', {}, 'Google Analytics 4'), analytics),
+  el('div', { class: 'actions' }, reset, submit))
 
   function updatePreview() {
     image.src = selectedImage || defaultImage
@@ -80,6 +95,7 @@ async function siteSettingsPage() {
     upload.disabled = uploading || saving
     reset.disabled = uploading || saving
     altInput.disabled = saving
+    analyticsInput.disabled = saving
   }
   altInput.addEventListener('input', updatePreview)
   upload.addEventListener('change', async () => {
@@ -113,7 +129,7 @@ async function siteSettingsPage() {
       upload.value = ''
     }
   })
-  return [header('Obecné nastavení webu', 'Hlavní fotografie, veřejné kontakty a pravidla objednávek.', button('Obnovit', renderPage)), banquetMinimumForm(shopSettings), form]
+  return [header('Obecné nastavení webu', 'Hlavní fotografie, veřejné kontakty, měření návštěvnosti a pravidla objednávek.', button('Obnovit', renderPage)), banquetMinimumForm(shopSettings), form]
 }
 
 function banquetMinimumForm(settings) {

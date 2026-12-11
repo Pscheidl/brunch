@@ -108,6 +108,7 @@ async fn health(State(state): State<AppState>) -> ApiResult<Json<serde_json::Val
 }
 async fn security(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let is_api = request.uri().path().starts_with("/api/");
+    let analytics_frame = request.uri().path() == "/analytics/frame.html";
     if is_api
         && !(request.method() == Method::POST
             && request.uri().path() == "/api/payments/teya/webhook")
@@ -155,8 +156,22 @@ async fn security(State(state): State<AppState>, request: Request, next: Next) -
         HeaderValue::from_static("nosniff"),
     );
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
-    h.insert("content-security-policy",HeaderValue::from_static("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"));
+    let (frame_options, content_policy) = if analytics_frame {
+        (
+            "SAMEORIGIN",
+            "default-src 'none'; script-src 'self' https://www.googletagmanager.com; connect-src https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com; img-src https://www.googletagmanager.com https://*.google-analytics.com; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+        )
+    } else {
+        (
+            "DENY",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        )
+    };
+    h.insert("x-frame-options", HeaderValue::from_static(frame_options));
+    h.insert(
+        "content-security-policy",
+        HeaderValue::from_static(content_policy),
+    );
     if is_api && !h.contains_key(header::CACHE_CONTROL) {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }

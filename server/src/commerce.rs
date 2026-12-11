@@ -473,7 +473,8 @@ async fn settings(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
         "online_payment_enabled": environment.is_some(), "online_payment_environment": environment,
         "hero_image": site.hero_image, "hero_image_alt": site.hero_image_alt, "public_contact_email": site.public_contact_email,
         "public_contact_phone": site.public_contact_phone, "seller_name": site.seller_name, "seller_address": site.seller_address,
-        "seller_ico": site.seller_ico, "delivery_area_label": site.delivery_area_label, "pickup": pickup
+        "seller_ico": site.seller_ico, "delivery_area_label": site.delivery_area_label, "pickup": pickup,
+        "google_analytics_measurement_id": site.google_analytics_measurement_id
     })))
 }
 
