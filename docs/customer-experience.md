@@ -43,7 +43,7 @@ Pozvánku posílejte pouze zamýšleným účastníkům. Oprávnění upravit vl
 
 ## Administrace a obsah, který je třeba doplnit
 
-V sekci **Zboží** funguje hledání bez závislosti na diakritice a filtr kategorie. Formulář produktu vybírá z vytvořených kategorií a umožňuje zadat varianty po jednom řádku. Kategorie se spravují samostatně. U zboží jsou vidět upozornění na chybějící složení a alergeny.
+V sekci **Zboží a ceny** se nejprve otevře přehled **V prodeji**. Dříve stažené položky najdete v přehledu **Archivované**. Hledání podle názvu, kategorie nebo popisu prochází vždy jen otevřený přehled a funguje i bez diakritiky. Pro návrat zboží do prodeje v archivu otevřete **Upravit**, zaškrtněte **Zobrazovat v nabídce** a změnu uložte. Formulář produktu vybírá z vytvořených kategorií a umožňuje zadat varianty po jednom řádku. Kategorie se spravují samostatně. U zboží jsou vidět upozornění na chybějící složení a alergeny.
 
 Nastavení vzhledu webu nově obsahuje veřejný kontaktní e-mail, telefon, název provozovatele, adresu, IČO a stručný popis oblasti rozvozu. Prázdné kontaktní údaje se návštěvníkům nevykreslují. Popis oblasti nenahrazuje seznam povolených PSČ. Veřejný kontakt a neveřejní příjemci objednávek mají samostatné nastavení.
 

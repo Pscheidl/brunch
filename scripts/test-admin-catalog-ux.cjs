@@ -28,7 +28,7 @@ async function main() {
   let categories = [{ id: 1, name: 'Slané', product_count: 1, version: 1 }, { id: 2, name: 'Sladké', product_count: 1, version: 1 }]
   let products = [
     { id: 1, name: 'Šunka & sýr', description: 'Čerstvá svačina', category: 'Slané', weight: '66 g', ingredients: 'Pečivo, šunka, sýr', allergens: 'Lepek, mléko', price_cents: 3500, minimum_quantity: 0, stock: null, active: true, image: '', version: 1, variants: [] },
-    { id: 2, name: 'Koláčky', description: 'Tvarohová náplň. Minimální odběr činí 30 kusů.', category: 'Sladké', weight: '40', ingredients: '', allergens: '', price_cents: 3500, minimum_quantity: 0, stock: null, active: true, image: '', version: 1, variants: [] },
+    { id: 2, name: 'Koláčky', description: 'Tvarohová náplň. Minimální odběr činí 30 kusů.', category: 'Sladké', weight: '40', ingredients: '', allergens: '', price_cents: 3500, minimum_quantity: 0, stock: 0, active: true, image: '', version: 1, variants: [] },
     { id: 3, name: 'Archivované ovoce', description: 'Jablka a hrušky', category: '', weight: '100 g', ingredients: 'Jablka a hrušky', allergens: 'Bez alergenů', price_cents: 5500, minimum_quantity: 0, stock: 0, active: false, image: '', version: 1, variants: [] }
   ]
   let settings = { hero_image: '', hero_image_alt: '', version: 1, public_contact_email: '', public_contact_phone: '', seller_name: '', seller_address: '', seller_ico: '', delivery_area_label: '' }
@@ -91,10 +91,29 @@ async function main() {
   const catalog = () => page.getByRole('link', { name: 'Zboží a ceny', exact: true }).click()
   const search = () => page.getByRole('searchbox', { name: 'Vyhledat zboží', exact: true })
   const row = name => page.getByRole('row').filter({ hasText: name })
+  const archive = page.getByRole('link', { name: 'Archivované', exact: true })
+  const forSale = page.getByRole('link', { name: 'V prodeji', exact: true })
+  async function checkProductList(hash, names) {
+    await page.waitForURL(`${base}/admin/${hash}`)
+    await page.getByRole('navigation', { name: 'Přehled zboží' }).locator(`a[href="${hash}"][aria-current="page"]`).waitFor()
+    await page.getByText(`Zobrazeno ${names.length} z ${names.length} položek`, { exact: true }).waitFor()
+    const listed = await page.locator('.product-results tbody tr td:first-child strong').allTextContents()
+    assert.deepEqual(listed.sort(), names.toSorted())
+  }
+  async function changeProductStatus(name, active) {
+    await row(name).getByRole('button', { name: 'Upravit', exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Zobrazovat v nabídce', exact: true }).setChecked(active)
+    await page.getByRole('button', { name: 'Uložit zboží', exact: true }).click()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await page.getByText(active ? 'Zboží bylo vráceno do prodeje.' : 'Zboží bylo přesunuto do archivu.', { exact: true }).waitFor()
+    assert.equal(savedProducts.at(-1).active, active)
+  }
+  const activeNames = ['Šunka & sýr', 'Koláčky']
+  const archivedName = 'Archivované ovoce'
   try {
     await page.goto(`${base}/admin/#products`)
-    await search().waitFor()
-    await page.getByText('Zobrazeno 3 z 3 položek', { exact: true }).waitFor()
+    await checkProductList('#products', activeNames)
+    assert.equal(await row('Koláčky').getByRole('cell', { name: '0 ks', exact: true }).count(), 1)
     await search().fill('  SUNKA   syr  ')
     assert.equal(await page.locator('tbody tr').count(), 1)
     assert.ok((await page.locator('tbody').innerText()).includes('Šunka & sýr'))
@@ -103,10 +122,41 @@ async function main() {
     assert.ok((await page.locator('tbody').innerText()).includes('Koláčky'))
     await search().fill('tvarohova')
     assert.equal(await page.locator('tbody tr').count(), 1)
-    await search().fill('neexistuje')
+    await search().fill(archivedName)
     await page.getByText('Žádné odpovídající zboží', { exact: true }).waitFor()
     await page.getByRole('button', { name: 'Vymazat hledání', exact: true }).click()
-    assert.equal(await page.locator('tbody tr').count(), 3)
+    await checkProductList('#products', activeNames)
+    await changeProductStatus('Šunka & sýr', false)
+    await checkProductList('#products', ['Koláčky'])
+    await archive.click()
+    await checkProductList('#products/archive', [archivedName, 'Šunka & sýr'])
+    await search().fill('kolacky')
+    await page.getByText('Žádné odpovídající zboží', { exact: true }).waitFor()
+    await page.getByText('Zobrazeno 0 z 2 položek', { exact: true }).waitFor()
+    await search().fill('hrusky')
+    await page.getByText('Zobrazeno 1 z 2 položek', { exact: true }).waitFor()
+    assert.equal(await row(archivedName).count(), 1)
+    await forSale.click()
+    await checkProductList('#products', ['Koláčky'])
+    assert.equal(await search().inputValue(), '')
+    await archive.click()
+    await page.getByText('Zobrazeno 1 z 2 položek', { exact: true }).waitFor()
+    assert.equal(await search().inputValue(), 'hrusky')
+    await page.getByRole('button', { name: 'Obnovit', exact: true }).click()
+    await page.getByText('Zobrazeno 1 z 2 položek', { exact: true }).waitFor()
+    assert.equal(await search().inputValue(), 'hrusky')
+    await page.getByRole('button', { name: 'Vymazat hledání', exact: true }).click()
+    await checkProductList('#products/archive', [archivedName, 'Šunka & sýr'])
+    await changeProductStatus('Šunka & sýr', true)
+    await checkProductList('#products/archive', [archivedName])
+    await forSale.click()
+    await checkProductList('#products', activeNames)
+    await page.goBack()
+    await checkProductList('#products/archive', [archivedName])
+    await page.reload()
+    await checkProductList('#products/archive', [archivedName])
+    await forSale.click()
+    await checkProductList('#products', activeNames)
     await row('Koláčky').getByRole('button', { name: 'Upravit', exact: true }).click()
     assert.equal(await page.getByLabel('Vegan', { exact: true }).count(), 0)
     assert.equal(await page.getByLabel('Kategorie', { exact: true }).evaluate(node => node.tagName), 'SELECT')
@@ -200,8 +250,16 @@ async function main() {
     await page.getByRole('button', { name: 'Vymazat hledání', exact: true }).click()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Catalog fits 320px')
     await page.screenshot({ path: path.join(output, 'catalog-320.png'), fullPage: true })
+    await archive.click()
+    await checkProductList('#products/archive', [archivedName])
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Archive fits 320px')
+    await changeProductStatus(archivedName, true)
+    await checkProductList('#products/archive', [])
+    await page.getByText('Archiv je prázdný', { exact: true }).waitFor()
+    await forSale.click()
+    await checkProductList('#products', [...activeNames, archivedName])
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ result: 'passed', checks: ['search names/categories/descriptions without diacritics', 'empty and clear state', 'search retained after reload', 'category select with blank value', 'category rename and delete reflected in select', 'live completeness checks', 'variants serialized', 'public contact save', 'customer billing prefilled in invoice', 'request escaped and resolved with response', '320/390px without overflow'], screenshots: output }, null, 2))
+    console.log(JSON.stringify({ result: 'passed', checks: ['active catalog includes sold-out products', 'archive and restore in the product editor', 'archive deep link, reload and browser back', 'search scoped to each list', 'search names/categories/descriptions without diacritics', 'empty and clear state', 'search retained after refresh', 'category select with blank value', 'category rename and delete reflected in select', 'live completeness checks', 'variants serialized', 'public contact save', 'customer billing prefilled in invoice', 'request escaped and resolved with response', '320/390px without overflow'], screenshots: output }, null, 2))
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)) }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

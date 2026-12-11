@@ -9,7 +9,7 @@ const nav = document.querySelector('#navigation')
 const identity = document.querySelector('#identity')
 const dialog = document.querySelector('#editor')
 const notice = document.querySelector('#notice')
-const state = { user: null, page: 'orders', generation: 0, orderPage: 1, customerPage: 1, orderStatus: '', orderQuery: '', orderDeliveryDate: '', deliveryAreaQuery: '', productQuery: '', customerRequestStatus: 'pending' }
+const state = { user: null, page: 'orders', generation: 0, orderPage: 1, customerPage: 1, orderStatus: '', orderQuery: '', orderDeliveryDate: '', deliveryAreaQuery: '', productQueries: { active: '', archived: '' }, customerRequestStatus: 'pending' }
 const money = value => new Intl.NumberFormat('cs-CZ', { style: 'currency', currency: 'CZK' }).format(value / 100)
 const dateTime = value => value ? new Intl.DateTimeFormat('cs-CZ', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Prague' }).format(new Date(value)) : 'Dosud neodesláno'
 const statuses = { awaiting_payment: 'Čeká na zaplacení', new: 'Přijatá', confirmed: 'Potvrzená', out_for_delivery: 'Na cestě', delivered: 'Doručená', cancelled: 'Zrušená', expired: 'Vypršela' }
@@ -188,15 +188,16 @@ async function renderPage() {
   if (!state.user?.is_admin) return
   const requested = location.hash.slice(1)
   const orderView = requested === 'products/order'
-  state.page = orderView ? 'products' : routes.some(([key]) => key === requested) ? requested : 'orders'
+  const archiveView = requested === 'products/archive'
+  state.page = orderView || archiveView ? 'products' : routes.some(([key]) => key === requested) ? requested : 'orders'
   const generation = ++state.generation
   for (const link of nav.querySelectorAll('a')) {
-    if (link.dataset.route === state.page) link.setAttribute('aria-current', orderView ? 'location' : 'page')
+    if (link.dataset.route === state.page) link.setAttribute('aria-current', orderView || archiveView ? 'location' : 'page')
     else link.removeAttribute('aria-current')
   }
   content.replaceChildren(el('p', { class: 'loading', role: 'status' }, 'Načítám data…'))
   try {
-    const page = await ({ orders: ordersPage, 'customer-requests': customerRequestsPage, products: orderView ? productOrderPage : productsPage, categories: categoriesPage, customers: customersPage, 'delivery-areas': deliveryAreasPage, settings: settingsPage, 'site-settings': siteSettingsPage, 'teya-settings': teyaSettingsPage, 'invoice-settings': invoiceSettingsPage, terms: termsPage, administrators: administratorsPage, mail: mailPage })[state.page]()
+    const page = await ({ orders: ordersPage, 'customer-requests': customerRequestsPage, products: orderView ? productOrderPage : () => productsPage(archiveView), categories: categoriesPage, customers: customersPage, 'delivery-areas': deliveryAreasPage, settings: settingsPage, 'site-settings': siteSettingsPage, 'teya-settings': teyaSettingsPage, 'invoice-settings': invoiceSettingsPage, terms: termsPage, administrators: administratorsPage, mail: mailPage })[state.page]()
     if (generation === state.generation) content.replaceChildren(...page)
   } catch (error) {
     if (generation !== state.generation) return
@@ -387,36 +388,60 @@ function productWarnings(product) {
   if (minimum && Number(minimum[1]) !== Math.max(1, Number(product.minimum_quantity || 0))) warnings.push(`Popis uvádí minimální odběr ${minimum[1]} ks, nastavení ale ${Math.max(1, Number(product.minimum_quantity || 0))} ks. Sjednoťte obě hodnoty.`)
   return warnings
 }
-async function productsPage() {
-  const [products, categories] = await Promise.all([loadAdminProducts(), api('/api/admin/categories')])
+async function productsPage(archived) {
+  const [catalog, categories] = await Promise.all([loadAdminProducts(), api('/api/admin/categories')])
+  const products = catalog.filter(product => product.active === !archived)
+  const scope = archived ? 'archived' : 'active'
+  const views = el('div', { class: 'product-views', role: 'navigation', 'aria-label': 'Přehled zboží' },
+    el('a', { href: '#products', 'aria-current': archived ? null : 'page' }, 'V prodeji'),
+    el('a', { href: '#products/archive', 'aria-current': archived ? 'page' : null }, 'Archivované'))
   const results = el('div', { class: 'product-results' })
   const count = el('p', { class: 'hint product-result-count', role: 'status', 'aria-live': 'polite' })
-  const search = field('Vyhledat zboží', 'product-search', state.productQuery, { type: 'search', placeholder: 'Název, kategorie, popis nebo banketní pečivo', autocomplete: 'off' })
+  const search = field('Vyhledat zboží', 'product-search', state.productQueries[scope], { type: 'search', placeholder: 'Název, kategorie, popis nebo banketní pečivo', autocomplete: 'off' })
   search.classList.add('search')
   const clear = button('Vymazat hledání', () => {
-    state.productQuery = ''
+    state.productQueries[scope] = ''
     search.querySelector('input').value = ''
     updateResults()
     search.querySelector('input').focus()
   }, 'small')
   function updateResults() {
-    const query = normalizedProductSearch(state.productQuery)
+    const query = normalizedProductSearch(state.productQueries[scope])
     const words = query.split(' ').filter(Boolean)
     const filtered = products.filter(product => {
       const text = normalizedProductSearch([product.name, product.category, product.description, product.banquet ? 'banketní pečivo' : ''].join(' '))
       return words.every(word => text.includes(word))
     })
     count.textContent = `Zobrazeno ${filtered.length} z ${products.length} položek`
-    clear.hidden = !state.productQuery
+    clear.hidden = !state.productQueries[scope]
     const rows = filtered.map(product => {
       const warnings = productWarnings(product)
-      return el('tr', {}, el('td', {}, el('strong', {}, product.name), el('small', {}, `${product.category || 'Bez kategorie'} · ${product.weight || 'Bez uvedené hmotnosti'}`), product.banquet ? el('small', { class: 'banquet-label' }, 'Banketní pečivo') : null, warnings.length ? el('small', { class: 'product-warning-label', title: warnings.join(' ') }, `Ke kontrole: ${warnings.length} ${warnings.length === 1 ? 'údaj' : warnings.length < 5 ? 'údaje' : 'údajů'}`) : null), el('td', { class: 'number' }, money(product.price_cents)), el('td', {}, product.stock === null ? 'Bez omezení' : `${product.stock} ks`, product.minimum_quantity ? el('small', {}, `Min. odběr ${product.minimum_quantity} ks`) : null), el('td', {}, badge(product.active ? 'V prodeji' : 'Archivováno', product.active ? '' : 'archived')), el('td', {}, el('div', { class: 'cell-actions' }, button('Upravit', () => productDialog(product, categories), 'small'), button('Ceny', () => priceDialog(product), 'small'))))
+      return el('tr', {}, el('td', {}, el('strong', {}, product.name), el('small', {}, `${product.category || 'Bez kategorie'} · ${product.weight || 'Bez uvedené hmotnosti'}`), product.banquet ? el('small', { class: 'banquet-label' }, 'Banketní pečivo') : null, warnings.length ? el('small', { class: 'product-warning-label', title: warnings.join(' ') }, `Ke kontrole: ${warnings.length} ${warnings.length === 1 ? 'údaj' : warnings.length < 5 ? 'údaje' : 'údajů'}`) : null), el('td', { class: 'number' }, money(product.price_cents)), el('td', {}, product.stock === null ? 'Bez omezení' : `${product.stock} ks`, product.minimum_quantity ? el('small', {}, `Min. odběr ${product.minimum_quantity} ks`) : null), el('td', {}, el('div', { class: 'cell-actions' }, button('Upravit', () => productDialog(product, categories), 'small'), button('Ceny', () => priceDialog(product), 'small'))))
     })
-    results.replaceChildren(rows.length ? table(['Zboží', 'Cena', 'Sklad', 'Dostupnost', 'Akce'], rows) : products.length ? empty('Žádné odpovídající zboží', 'Zkuste jiný název, kategorii nebo vymažte hledání.') : empty('Zatím žádné zboží', 'Přidejte první produkt do nabídky.'))
+    if (rows.length) {
+      results.replaceChildren(table(['Zboží', 'Cena', 'Sklad', 'Akce'], rows))
+    } else if (products.length) {
+      results.replaceChildren(empty('Žádné odpovídající zboží', 'Zkuste jiný název, kategorii nebo vymažte hledání.'))
+    } else {
+      results.replaceChildren(archived
+        ? empty('Archiv je prázdný', 'Zde najdete výrobky, které jste vyřadili z prodeje.')
+        : empty('Žádné zboží v prodeji', 'Přidejte zboží nebo vraťte některý výrobek z archivu do prodeje.'))
+    }
   }
-  search.querySelector('input').addEventListener('input', event => { state.productQuery = event.target.value; updateResults() })
+  search.querySelector('input').addEventListener('input', event => { state.productQueries[scope] = event.target.value; updateResults() })
   updateResults()
-  return [header('Zboží a ceny', 'Sortiment, dostupnost a přehled každé změny ceny.', button('+ Přidat zboží', () => productDialog(null, categories), 'primary')), el('div', { class: 'filters product-filters' }, search, clear, el('a', { class: 'button small', href: '#products/order' }, 'Pořadí zboží'), button('Obnovit', renderPage, 'small')), count, results, el('p', { class: 'section-note' }, 'Archivované zboží se nezobrazuje v obchodě. Objednávky uchovávají původní názvy a ceny.')]
+  return [
+    header('Zboží a ceny', archived
+      ? 'Archivované zboží se nezobrazuje v obchodě. Objednávky uchovávají původní názvy a ceny.'
+      : 'Sortiment, dostupnost a přehled každé změny ceny.',
+      archived ? null : button('+ Přidat zboží', () => productDialog(null, categories), 'primary')),
+    views,
+    el('div', { class: 'filters product-filters' }, search, clear,
+      archived ? null : el('a', { class: 'button small', href: '#products/order' }, 'Pořadí zboží'),
+      button('Obnovit', renderPage, 'small')),
+    count,
+    results
+  ]
 }
 function productDialog(product, categories) {
   const body = openDialog(product ? 'Upravit zboží' : 'Přidat zboží')
@@ -445,9 +470,15 @@ function productDialog(product, categories) {
     }
     if (!body.isConnected || !dialog.open) { renderPage(); return }
     dialog.close()
-    notify(product ? 'Zboží bylo upraveno.' : 'Nové zboží bylo přidáno.')
+    if (!product) {
+      notify(payload.active ? 'Nové zboží bylo přidáno do prodeje.' : 'Nové zboží bylo přidáno do archivu.')
+    } else if (product.active !== payload.active) {
+      notify(payload.active ? 'Zboží bylo vráceno do prodeje.' : 'Zboží bylo přesunuto do archivu.')
+    } else {
+      notify('Zboží bylo upraveno.')
+    }
     renderPage()
-  }) }, el('div', { class: 'form-grid' }, field('Název', 'name', data.name, { required: true, maxlength: 150, full: true }), field('Popis', 'description', data.description, { kind: 'textarea', maxlength: 2000, full: true }), selectField('Kategorie', 'category', [['', 'Bez kategorie'], ...categories.slice().sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(category => [category.name, category.name])], data.category), field('Štítek', 'tag', data.tag, { maxlength: 80, placeholder: 'Např. Z naší pece' }), field('Cena v Kč', 'price', (data.price_cents / 100).toFixed(2), { required: true, inputmode: 'decimal', placeholder: '119,00' }), field('Hmotnost / objem', 'weight', data.weight, { maxlength: 80, placeholder: 'Např. 180 g' }), field('Banketní pečivo', 'banquet', data.banquet, { type: 'checkbox', hint: 'Kusy se započítávají do společného minima banketního pečiva v objednávce.' }), field('Minimální odběr v kusech', 'minimum_quantity', data.minimum_quantity || '', { type: 'number', min: 0, max: 99, step: 1, hint: 'Prázdné pole nebo nula znamená bez minima. Při prvním přidání do košíku se nastaví zadaný počet.' }), field('Počet dostupných kusů', 'stock', data.stock, { type: 'number', min: 0, max: 1000000, step: 1, hint: 'Prázdné pole znamená neomezené množství. Nula znamená vyprodáno.' }), gallery.editor, field('Složení', 'ingredients', data.ingredients, { kind: 'textarea', maxlength: 2000, full: true }), field('Alergeny', 'allergens', data.allergens, { kind: 'textarea', maxlength: 1000, full: true }), field('Varianty (jedna na řádek)', 'variants', (data.variants || []).join('\n'), { kind: 'textarea', maxlength: 3630, full: true, hint: 'Nejvýše 30 variant, každá do 120 znaků. Zákazník si musí jednu vybrat. Prázdné pole znamená pevný produkt. Všechny varianty mají stejnou cenu. Cenově odlišné varianty založte jako samostatné produkty.' }), field('Zobrazovat v nabídce', 'active', data.active, { type: 'checkbox' })), el('p', { class: 'hint' }, 'Kategorie spravujete v sekci ', el('a', { href: '#categories', onclick: () => dialog.close() }, 'Kategorie'), '. Zde vybíráte z již vytvořených kategorií.'), el('p', { class: 'hint' }, 'Odškrtnutím nabídky zboží archivujete. Historie cen i dřívější objednávky zůstanou zachovány.'), el('div', { class: 'actions' }, button('Zrušit', () => dialog.close()), submit))
+  }) }, el('div', { class: 'form-grid' }, field('Název', 'name', data.name, { required: true, maxlength: 150, full: true }), field('Popis', 'description', data.description, { kind: 'textarea', maxlength: 2000, full: true }), selectField('Kategorie', 'category', [['', 'Bez kategorie'], ...categories.slice().sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(category => [category.name, category.name])], data.category), field('Štítek', 'tag', data.tag, { maxlength: 80, placeholder: 'Např. Z naší pece' }), field('Cena v Kč', 'price', (data.price_cents / 100).toFixed(2), { required: true, inputmode: 'decimal', placeholder: '119,00' }), field('Hmotnost / objem', 'weight', data.weight, { maxlength: 80, placeholder: 'Např. 180 g' }), field('Banketní pečivo', 'banquet', data.banquet, { type: 'checkbox', hint: 'Kusy se započítávají do společného minima banketního pečiva v objednávce.' }), field('Minimální odběr v kusech', 'minimum_quantity', data.minimum_quantity || '', { type: 'number', min: 0, max: 99, step: 1, hint: 'Prázdné pole nebo nula znamená bez minima. Při prvním přidání do košíku se nastaví zadaný počet.' }), field('Počet dostupných kusů', 'stock', data.stock, { type: 'number', min: 0, max: 1000000, step: 1, hint: 'Prázdné pole znamená neomezené množství. Nula znamená vyprodáno.' }), gallery.editor, field('Složení', 'ingredients', data.ingredients, { kind: 'textarea', maxlength: 2000, full: true }), field('Alergeny', 'allergens', data.allergens, { kind: 'textarea', maxlength: 1000, full: true }), field('Varianty (jedna na řádek)', 'variants', (data.variants || []).join('\n'), { kind: 'textarea', maxlength: 3630, full: true, hint: 'Nejvýše 30 variant, každá do 120 znaků. Zákazník si musí jednu vybrat. Prázdné pole znamená pevný produkt. Všechny varianty mají stejnou cenu. Cenově odlišné varianty založte jako samostatné produkty.' }), field('Zobrazovat v nabídce', 'active', data.active, { type: 'checkbox' })), el('p', { class: 'hint' }, 'Kategorie spravujete v sekci ', el('a', { href: '#categories', onclick: () => dialog.close() }, 'Kategorie'), '. Zde vybíráte z již vytvořených kategorií.'), el('p', { class: 'hint' }, data.active ? 'Odškrtnutím nabídky zboží archivujete. Historie cen i dřívější objednávky zůstanou zachovány.' : 'Zaškrtnutím nabídky vrátíte zboží do prodeje.'), el('div', { class: 'actions' }, button('Zrušit', () => dialog.close()), submit))
   const banquet = form.elements.banquet
   const minimum = form.elements.minimum_quantity
   const minimumHint = minimum.closest('label').querySelector('.hint')
