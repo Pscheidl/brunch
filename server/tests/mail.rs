@@ -1,8 +1,53 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use brunch_server::{AppState, Config, mail, migrate};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::{str::FromStr, sync::Arc};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use uuid::Uuid;
+
+async fn receive_mail(listener: &tokio::net::TcpListener) -> (String, String) {
+    let (socket, _) = tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept())
+        .await
+        .expect("worker connected to the SMTP listener")
+        .unwrap();
+    let (reader, mut writer) = socket.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    writer
+        .write_all(b"220 localhost ESMTP test\r\n")
+        .await
+        .unwrap();
+    let mut message = String::new();
+    let mut envelope_from = String::new();
+    let mut data = false;
+    while let Some(line) = lines.next_line().await.unwrap() {
+        if data {
+            if line == "." {
+                data = false;
+                writer.write_all(b"250 queued\r\n").await.unwrap();
+            } else {
+                message.push_str(&line);
+                message.push('\n');
+            }
+        } else if line.starts_with("EHLO") {
+            writer
+                .write_all(b"250-localhost\r\n250 8BITMIME\r\n")
+                .await
+                .unwrap();
+        } else if line.starts_with("MAIL FROM:") {
+            envelope_from = line;
+            writer.write_all(b"250 ok\r\n").await.unwrap();
+        } else if line == "DATA" {
+            data = true;
+            writer.write_all(b"354 go ahead\r\n").await.unwrap();
+        } else if line == "QUIT" {
+            writer.write_all(b"221 bye\r\n").await.unwrap();
+            break;
+        } else {
+            writer.write_all(b"250 ok\r\n").await.unwrap();
+        }
+    }
+    (envelope_from, message)
+}
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL pointing to local PostgreSQL"]
@@ -45,7 +90,7 @@ async fn smtp_delivery_retry_and_crashed_worker_lease() {
         smtp_port: port,
         smtp_username: None,
         smtp_password: None,
-        smtp_from: "brunch@example.test".into(),
+        smtp_from: "Bakery <brunch@example.test>".into(),
         smtp_tls: false,
         secure_cookies: false,
         dist_dir: "missing-test-dist".into(),
@@ -80,44 +125,17 @@ async fn smtp_delivery_retry_and_crashed_worker_lease() {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .unwrap();
-    let smtp = tokio::spawn(async move {
-        let (socket, _) = listener.accept().await.unwrap();
-        let (reader, mut writer) = socket.into_split();
-        let mut lines = BufReader::new(reader).lines();
-        writer
-            .write_all(b"220 localhost ESMTP test\r\n")
-            .await
-            .unwrap();
-        let mut message = String::new();
-        let mut data = false;
-        while let Some(line) = lines.next_line().await.unwrap() {
-            if data {
-                if line == "." {
-                    data = false;
-                    writer.write_all(b"250 queued\r\n").await.unwrap();
-                } else {
-                    message.push_str(&line);
-                    message.push('\n');
-                }
-            } else if line.starts_with("EHLO") {
-                writer
-                    .write_all(b"250-localhost\r\n250 8BITMIME\r\n")
-                    .await
-                    .unwrap();
-            } else if line == "DATA" {
-                data = true;
-                writer.write_all(b"354 go ahead\r\n").await.unwrap();
-            } else if line == "QUIT" {
-                writer.write_all(b"221 bye\r\n").await.unwrap();
-                break;
-            } else {
-                writer.write_all(b"250 ok\r\n").await.unwrap();
-            }
-        }
+    let (sent, (envelope, message)) = tokio::join!(
+        mail::deliver_batch(&state, &transport),
+        receive_mail(&listener)
+    );
+    assert_eq!(sent.unwrap(), 1);
+    assert!(envelope.starts_with("MAIL FROM:<brunch@example.test>"));
+    assert!(
         message
-    });
-    assert_eq!(mail::deliver_batch(&state, &transport).await.unwrap(), 1);
-    let message = smtp.await.unwrap();
+            .lines()
+            .any(|line| line == "From: Bakery <brunch@example.test>")
+    );
     assert!(message.contains("customer@example.test"));
     assert!(message.contains("Message-ID:"));
     assert!(message.contains("Brunch Era"));
@@ -137,6 +155,35 @@ async fn smtp_delivery_retry_and_crashed_worker_lease() {
             .unwrap();
     assert_eq!(row, ("sent".into(), 2, true));
     assert_eq!(mail::deliver_batch(&state, &transport).await.unwrap(), 0);
+    // A message already in the queue uses the identity effective when it is sent.
+    for (name, email, subject) in [
+        ("Pekárna", "pecivo@example.test", mail::LOGIN_SUBJECT),
+        ("", "obchod@example.test", "Potvrzení objednávky"),
+    ] {
+        let mut tx = pool.begin().await.unwrap();
+        mail::enqueue(&mut tx, "customer@example.test", subject, "Text zprávy")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        sqlx::query("INSERT INTO mail_sender_settings(id,email,name) VALUES (1,$1,$2) ON CONFLICT (id) DO UPDATE SET email=EXCLUDED.email,name=EXCLUDED.name")
+            .bind(email).bind(name).execute(&pool).await.unwrap();
+        let (sent, (envelope, message)) = tokio::join!(
+            mail::deliver_batch(&state, &transport),
+            receive_mail(&listener)
+        );
+        assert_eq!(sent.unwrap(), 1);
+        assert!(
+            envelope.starts_with(&format!("MAIL FROM:<{email}>")),
+            "{envelope}"
+        );
+        let expected = if name.is_empty() {
+            format!("From: {email}")
+        } else {
+            format!("From: =?utf-8?b?{}?= <{email}>", STANDARD.encode(name))
+        };
+        assert!(message.lines().any(|line| line == expected), "{message}");
+    }
+
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&control)

@@ -21,6 +21,75 @@ struct TestApp {
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn mail_sender_can_be_changed_only_by_an_administrator() {
+    let app = TestApp::new().await;
+    let path = "/api/admin/mail/sender";
+    let guest = app.client();
+    let customer = app.login("customer@example.test").await;
+    let admin = app.login("admin@example.test").await;
+    let sender = json!({"email":"Objednavky@example.test","name":"Rodinná pekárna"});
+    let recipients = app.get(&admin, "/api/admin/settings").await;
+    for (client, status) in [
+        (&guest, StatusCode::UNAUTHORIZED),
+        (&customer, StatusCode::FORBIDDEN),
+    ] {
+        app.call(client, Method::GET, path, None, status).await;
+        app.call(client, Method::PUT, path, Some(&sender), status)
+            .await;
+    }
+    let forbidden = admin
+        .put(format!("{}{path}", app.url))
+        .header("origin", "https://another.example.test")
+        .json(&sender)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.get(&admin, path).await,
+        json!({"email":"brunch@example.test","name":""})
+    );
+    assert_eq!(
+        app.call(&admin, Method::PUT, path, Some(&sender), StatusCode::OK)
+            .await,
+        sender
+    );
+    for invalid in [
+        json!({"email":""}),
+        json!({"email":"one@example.test,two@example.test"}),
+        json!({"email":"one@example.test\r\nBcc: other@example.test"}),
+        json!({"email":"one@example.test","name":"Pekárna\nBcc: other@example.test"}),
+        json!({"email":"one@example.test","name":"é".repeat(121)}),
+    ] {
+        app.call(
+            &admin,
+            Method::PUT,
+            path,
+            Some(&invalid),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    assert_eq!(app.get(&admin, path).await, sender);
+    let address_only = json!({"email": "obchod@example.test"});
+    app.call(
+        &admin,
+        Method::PUT,
+        path,
+        Some(&address_only),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        app.get(&admin, path).await,
+        json!({"email":"obchod@example.test","name":""})
+    );
+    assert_eq!(app.get(&admin, "/api/admin/settings").await, recipients);
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn site_settings_validate_uploads_authorization_and_concurrent_updates() {
     let app = TestApp::new().await;
     let guest = app.client();

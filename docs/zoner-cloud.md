@@ -127,7 +127,7 @@ Všechny příklady v šabloně je třeba nahradit. Validace odmítá ukázkové
 | `ORDER_EMAIL` | Výchozí příjemce objednávek při založení databáze |
 | `SMTP_HOST`, `SMTP_PORT` | Externí SMTP, obvykle port `587` |
 | `SMTP_TLS` | Compose jej nastavuje napevno na `true`, používá STARTTLS |
-| `SMTP_FROM` | Odesílatel povolený poskytovatelem SMTP |
+| `SMTP_FROM` | Výchozí odesílatel povolený poskytovatelem SMTP. Přednost má adresa uložená v administraci v **E-maily → Změnit odesílatele**. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Přihlášení k SMTP, vyplňují se společně |
 | `SMTP_PASSWORD_FILE` | Volitelná cesta k souboru místo `SMTP_PASSWORD` |
 | `ONLINE_PAYMENT_TIMEOUT_MINUTES` | Lhůta nových nezaplacených online objednávek, 1 až 1440 minut, výchozí 60 |

@@ -855,6 +855,29 @@ function removeAdministratorDialog(administrator) {
   body.append(form)
   form.querySelector('button[type=button]').focus()
 }
+async function mailSenderDialog() {
+  const body = openDialog('Odesílatel e-mailů')
+  body.append(el('p', { class: 'loading', role: 'status' }, 'Načítám odesílatele…'))
+  try {
+    const sender = await api('/api/admin/mail/sender')
+    if (!dialog.open || !body.isConnected) return
+    const form = el('form', { onsubmit: event => saveForm(event, async data => {
+      const email = String(data.get('email')).trim()
+      const name = String(data.get('name')).trim()
+      await api('/api/admin/mail/sender', { method: 'PUT', body: JSON.stringify({ email, name }) })
+      if (body.isConnected && dialog.open) dialog.close()
+      notify('Odesílatel e-mailů byl uložen.')
+    }) },
+    field('E-mail odesílatele', 'email', sender.email, { type: 'email', required: true, maxlength: 254, autocomplete: 'off', hint: 'Použijte adresu, ze které váš poskytovatel pošty povoluje odesílat zprávy.' }),
+    field('Jméno odesílatele (nepovinné)', 'name', sender.name, { maxlength: 120, autocomplete: 'off' }),
+    el('div', { class: 'actions' }, button('Zrušit', () => dialog.close()), el('button', { type: 'submit', class: 'button primary' }, 'Uložit odesílatele')))
+    body.replaceChildren(form)
+    form.elements.email.focus()
+  } catch (error) {
+    if (dialog.open && body.isConnected) body.replaceChildren(errorBox(error), button('Zkusit znovu', mailSenderDialog))
+  }
+}
+
 function composeBroadcast(recipientCount) {
   const body = openDialog('Hromadný e-mail zákazníkům')
   const storageKey = `brunch.mail.pending.${state.user.id}`
@@ -900,7 +923,7 @@ async function mailPage() {
       renderPage()
     } catch (error) { notify(error.message, true); retryButton.disabled = false }
   }, 'small') : message.status === 'failed' ? el('small', {}, 'Vyžádejte nový přihlašovací odkaz.') : null)))
-  const tools = el('div', { class: 'actions' }, compose, button('Obnovit', renderPage))
+  const tools = el('div', { class: 'actions' }, compose, button('Změnit odesílatele', mailSenderDialog), button('Obnovit', renderPage))
   return [header('E-maily', `Příjemci hromadného e-mailu: ${audience.recipient_count}. Přehled zobrazuje posledních 100 zpráv.`, tools), rows.length ? table(['Zpráva / příjemce', 'Stav', 'Čas', 'Poslední chyba', 'Akce'], rows) : empty('Žádné zprávy', 'Zde se zobrazí přihlášení, potvrzení objednávek a zprávy zákazníkům i provozovateli.'), el('p', { class: 'section-note' }, 'Stav Odesláno potvrzuje převzetí poštovním serverem. Nezaručuje doručení do doručené pošty příjemce.')]
 }
 

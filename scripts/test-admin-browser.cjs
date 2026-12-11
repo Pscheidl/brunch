@@ -176,6 +176,26 @@ async function main() {
     await page.getByRole('heading', { name: 'Zákazníci', exact: true }).waitFor()
     await page.getByRole('link', { name: 'E-maily', exact: true }).click()
     await page.getByRole('heading', { name: 'E-maily', exact: true }).waitFor()
+    const senderPath = '/api/admin/mail/sender'
+    const originalSender = await json(context.request, 'get', senderPath)
+    const editSender = page.getByRole('button', { name: 'Změnit odesílatele' })
+    const senderEmail = page.getByLabel('E-mail odesílatele', { exact: true })
+    const senderName = page.getByLabel('Jméno odesílatele (nepovinné)', { exact: true })
+    try {
+      await editSender.click()
+      assert.equal(await senderEmail.inputValue(), originalSender.email)
+      assert.equal(await senderName.inputValue(), originalSender.name)
+      await senderEmail.fill('sender-test@example.test')
+      await senderName.fill('')
+      await page.getByRole('button', { name: 'Uložit odesílatele' }).click()
+      await page.getByText('Odesílatel e-mailů byl uložen.', { exact: true }).waitFor()
+      await editSender.click()
+      assert.equal(await senderEmail.inputValue(), 'sender-test@example.test')
+      assert.equal(await senderName.inputValue(), '')
+      await page.getByRole('button', { name: 'Zrušit', exact: true }).click()
+    } finally {
+      await json(context.request, 'put', senderPath, originalSender)
+    }
     const broadcastRequests = []
     let failBroadcast = false
     await page.route('**/api/admin/mail/broadcast', async route => {

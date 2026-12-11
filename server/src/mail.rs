@@ -7,7 +7,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use lettre::{
-    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor, message::SinglePart,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::{Mailbox, SinglePart},
     transport::smtp::authentication::Credentials,
 };
 use serde::{Deserialize, Serialize};
@@ -112,12 +113,13 @@ pub async fn deliver_batch(
         .bind(LOGIN_SUBJECTS).execute(&state.pool).await?;
     let mut sent = 0;
     for _ in 0..20 {
+        let from = effective_sender(state).await?;
         let lease_token = Uuid::new_v4();
         let row=sqlx::query_as::<_,PendingMail>("UPDATE outbox SET locked_until=now()+interval '2 minutes',lease_token=$1,attempts=attempts+1 WHERE id=(SELECT id FROM outbox WHERE status='pending' AND next_attempt_at<=now() AND (locked_until IS NULL OR locked_until<now()) AND (broadcast_id IS NOT NULL OR subject<>ALL($2) OR created_at>now()-interval '15 minutes') ORDER BY (broadcast_id IS NOT NULL),created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,to_email,subject,body,attempts,lease_token")
             .bind(lease_token).bind(LOGIN_SUBJECTS).fetch_optional(&state.pool).await?;
         let Some(row) = row else { break };
-        let result = match (state.config.smtp_from.parse(), row.to_email.parse()) {
-            (Ok(from), Ok(to)) => match Message::builder()
+        let result = match row.to_email.parse() {
+            Ok(to) => match Message::builder()
                 .from(from)
                 .to(to)
                 .subject(&row.subject)
@@ -137,7 +139,7 @@ pub async fn deliver_batch(
                 }
                 Err(_) => Err("Zprávu se nepodařilo sestavit".to_string()),
             },
-            _ => Err("Neplatný odesílatel nebo příjemce".to_string()),
+            Err(_) => Err("Neplatný příjemce".to_string()),
         };
         match result {
             Ok(()) => {
@@ -157,9 +159,102 @@ pub async fn deliver_batch(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/admin/mail", get(list))
+        .route("/api/admin/mail/sender", get(get_sender).put(update_sender))
         .route("/api/admin/mail/{id}/retry", post(retry))
         .route("/api/admin/mail/broadcast", get(audience).post(broadcast))
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SenderSettings {
+    email: String,
+    #[serde(default)]
+    name: String,
+}
+
+impl From<Mailbox> for SenderSettings {
+    fn from(mailbox: Mailbox) -> Self {
+        Self {
+            email: mailbox.email.to_string(),
+            name: mailbox.name.unwrap_or_default(),
+        }
+    }
+}
+
+async fn effective_sender(state: &AppState) -> ApiResult<Mailbox> {
+    let stored: Option<(String, String)> =
+        sqlx::query_as("SELECT email, name FROM mail_sender_settings WHERE id=1")
+            .fetch_optional(&state.pool)
+            .await?;
+    let sender = match stored {
+        Some((email, name)) => email
+            .parse()
+            .map(|addr| Mailbox::new((!name.is_empty()).then_some(name), addr)),
+        None => state.config.smtp_from.parse(),
+    };
+    sender.map_err(|_| {
+        ApiError::new(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "Uložená adresa odesílatele není platná.",
+        )
+    })
+}
+
+async fn get_sender(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<SenderSettings>> {
+    auth::require_admin(&state, &headers).await?;
+    Ok(Json(effective_sender(&state).await?.into()))
+}
+
+async fn update_sender(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<SenderSettings>,
+) -> ApiResult<Json<SenderSettings>> {
+    auth::require_admin(&state, &headers).await?;
+    let email = input.email.trim();
+    if input.email.contains(char::is_control)
+        || input.email.contains(['\u{2028}', '\u{2029}'])
+        || !(3..=254).contains(&email.len())
+        || email.contains(char::is_whitespace)
+        || email.contains(['<', '>'])
+    {
+        return Err(ApiError::bad_request("Zadejte platný e-mail odesílatele."));
+    }
+    let address: lettre::Address = email
+        .parse()
+        .map_err(|_| ApiError::bad_request("Zadejte platný e-mail odesílatele."))?;
+    if !state.config.app_env.allows_email_domain(address.domain()) {
+        return Err(ApiError::bad_request(
+            "Zadejte e-mail odesílatele s veřejnou doménou.",
+        ));
+    }
+    let name = input.name.trim();
+    if input.name.contains(char::is_control)
+        || input.name.contains(['\u{2028}', '\u{2029}'])
+        || name.chars().count() > 120
+    {
+        return Err(ApiError::bad_request(
+            "Zadejte jméno odesílatele na jednom řádku (nejvýše 120 znaků).",
+        ));
+    }
+    let sender = SenderSettings {
+        email: address.to_string(),
+        name: name.to_owned(),
+    };
+    sqlx::query(
+        "INSERT INTO mail_sender_settings(id, email, name) VALUES (1,$1,$2)
+        ON CONFLICT (id) DO UPDATE SET email=EXCLUDED.email, name=EXCLUDED.name",
+    )
+    .bind(&sender.email)
+    .bind(&sender.name)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(sender))
+}
+
 #[derive(Serialize, FromRow)]
 struct MailRow {
     id: Uuid,

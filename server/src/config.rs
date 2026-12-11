@@ -41,6 +41,10 @@ impl AppEnvironment {
     fn requires_public_services(self) -> bool {
         matches!(self, Self::Staging | Self::Production)
     }
+
+    pub(crate) fn allows_email_domain(self, domain: &str) -> bool {
+        !self.requires_public_services() || deployable_domain(domain)
+    }
 }
 
 #[derive(Clone)]
@@ -126,7 +130,7 @@ impl Config {
                     "{name} musí obsahovat samotnou e-mailovou adresu bez jména"
                 ));
             }
-            if app_env.requires_public_services() && !deployable_domain(mailbox.email.domain()) {
+            if !app_env.allows_email_domain(mailbox.email.domain()) {
                 return Err(format!(
                     "{name} ve stagingu a produkci vyžaduje skutečnou e-mailovou adresu"
                 ));
