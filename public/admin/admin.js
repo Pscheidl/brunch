@@ -324,7 +324,7 @@ async function orderDialog(id) {
       const payment = order.online_payment
       if (order.number.startsWith('TEST-')) {
         const outcome = payment.state === 'paid' ? 'Teya potvrdila testovací platbu.' : 'Platba probíhá v testovacím prostředí Teya.'
-        body.append(el('p', { class: 'note' }, outcome + ' Objednávka neslouží k vyřízení.'))
+        body.append(el('p', { class: 'note' }, outcome + ' Objednávka není určena k vyřízení.'))
       }
       if (payment.expires_at) body.append(el('p', { class: 'hint' }, `Lhůta pro online platbu: ${dateTime(payment.expires_at)}.`))
       if (payment.receipt) {
