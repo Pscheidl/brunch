@@ -59,10 +59,11 @@ async function addItem(page) {
   await button(detail, 'Přidat Sendvičový box do košíku').click()
   await button(detail, 'Zavřít detail svačiny').click()
 }
-async function assertEqualButtons(page, width) {
+async function assertCookieButtons(page, width) {
   await page.setViewportSize({ width, height: 844 })
   const [yes, no] = await Promise.all(['Povolit', 'Odmítnout'].map(name => button(banner(page), name).boundingBox()))
   assert.ok(yes && no, `Both choices are visible at ${width}px`)
+  assert.ok(no.x + no.width <= yes.x && no.y === yes.y, `Decline is on the left and accept on the right at ${width}px`)
   assert.ok(Math.abs(yes.width - no.width) <= 1 && yes.height === no.height, `Equal choice sizes at ${width}px`)
   assert.ok(yes.height >= 44 && [yes, no].every(box => box.x >= 0 && box.x + box.width <= width), `Both fit and are tappable at ${width}px`)
 }
@@ -73,9 +74,17 @@ async function main() {
     const { context, errors } = await shop(browser)
     const page = await visit(context)
     await banner(page).waitFor()
-    assert.deepEqual(await banner(page).getByRole('button').allTextContents(), ['Povolit', 'Odmítnout'])
+    const choices = banner(page).getByRole('button')
+    assert.deepEqual(await choices.allTextContents(), ['Odmítnout', 'Povolit'])
+    assert.deepEqual(await choices.evaluateAll(buttons => buttons.map(button => {
+      const style = getComputedStyle(button)
+      return [style.backgroundColor, style.color]
+    })), [['rgb(255, 255, 255)', 'rgb(36, 74, 50)'], ['rgb(3, 75, 38)', 'rgb(255, 255, 255)']])
+    await choices.first().focus()
+    await page.keyboard.press('Tab')
+    assert.ok(await choices.last().evaluate(button => button.matches(':focus-visible')))
     assert.equal(await banner(page).getByRole('link').count(), 0)
-    for (const width of [320, 390, 1280]) await assertEqualButtons(page, width)
+    for (const width of [320, 390, 1280]) await assertCookieButtons(page, width)
     await addItem(page)
     assert.equal(await local(page, choiceKey), null)
     assert.equal(await local(page, basketKey), null)

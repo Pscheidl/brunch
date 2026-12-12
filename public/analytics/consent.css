@@ -45,5 +45,11 @@ html[data-cookie-settings-ready] [data-analytics-settings] {
   cursor: pointer;
 }
 .analytics-actions button:hover { background: #eff5ef; }
+.analytics-actions button[value="granted"] {
+  border-color: var(--brand-green, #034b26);
+  background: var(--brand-green, #034b26);
+  color: #fff;
+}
+.analytics-actions button[value="granted"]:hover { background: var(--brand-hover, #033f20); }
 #analytics-consent :focus-visible { outline: 2px solid #386142; outline-offset: 3px; }
 @media print { #analytics-consent, [data-analytics-settings] { display: none !important; } }
