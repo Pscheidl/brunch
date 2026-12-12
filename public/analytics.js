@@ -81,7 +81,7 @@ function run() {
       banner.id = 'analytics-consent'
       banner.setAttribute('aria-labelledby', 'analytics-consent-title')
       banner.innerHTML = `<h2 id="analytics-consent-title" tabindex="-1">Souhlas s cookies</h2>
-        <p>S vaším souhlasem si zapamatujeme obsah košíku až na 7 dní. Pokud je na webu zapnuté měření Google Analytics, povolíte také jeho cookies.</p>
+        <p>S vaším souhlasem si zapamatujeme obsah košíku až na 7 dní a povolíme další technické funkce webu.</p>
         <p data-consent-status role="status"></p><div class="analytics-actions"><button type="button" value="granted">Povolit</button><button type="button" value="denied">Odmítnout</button></div>`
       banner.addEventListener('click', event => {
         const action = event.target.closest('button')
