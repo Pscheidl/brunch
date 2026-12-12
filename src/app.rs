@@ -6,7 +6,7 @@ use crate::{
     },
     catalog_description::{self, Line},
     delivery_calendar::{
-        DeliveryCalendar, date_label, earliest_date, prague_today, selectable_date,
+        DeliveryCalendar, current_instant, date_label, earliest_date, selectable_date,
     },
     icons::Icon,
     product_excerpt,
@@ -124,7 +124,7 @@ struct Shop {
     auth_sent: RwSignal<bool>,
     auth_countdown: RwSignal<u16>,
     day: RwSignal<String>,
-    today: RwSignal<Option<chrono::NaiveDate>>,
+    earliest: RwSignal<Option<chrono::NaiveDate>>,
     slot: RwSignal<String>,
     step: RwSignal<u8>,
     cart_title: NodeRef<html::H2>,
@@ -546,27 +546,22 @@ impl Shop {
             .map(|date| format!("{}, {}", date_label(date), self.slot.get()))
             .unwrap_or_else(|| "Vyberte požadovaný termín".into())
     }
-    fn earliest_delivery_date(self) -> Option<chrono::NaiveDate> {
-        earliest_date(
-            self.options
-                .with(|opts| opts.dates.first().and_then(|d| d.value.parse().ok())),
-            self.today.get(),
-        )
-    }
     fn delivery_date_valid(self) -> bool {
         self.day
             .get()
             .parse()
             .ok()
-            .is_some_and(|date| selectable_date(date, self.earliest_delivery_date()))
+            .is_some_and(|date| selectable_date(date, self.earliest.get()))
     }
     fn check_delivery_date(self) -> bool {
-        let today = prague_today();
-        if self.today.get_untracked() != today {
-            self.today.set(today);
-        }
         if !self.ready.get_untracked() {
             return false;
+        }
+        let earliest = self
+            .options
+            .with_untracked(|options| earliest_date(options, current_instant()));
+        if self.earliest.get_untracked() != earliest {
+            self.earliest.set(earliest);
         }
         if self.delivery_date_valid() {
             return true;
@@ -577,11 +572,8 @@ impl Shop {
             return false;
         }
         let previous = self.day.get_untracked();
-        self.day.set(
-            self.earliest_delivery_date()
-                .map(|d| d.to_string())
-                .unwrap_or_default(),
-        );
+        self.day
+            .set(earliest.map(|d| d.to_string()).unwrap_or_default());
         if !previous.is_empty() {
             self.notice.set("Původně zvolený den už není dostupný. Vybrali jsme nejbližší pracovní den. Zkontrolujte prosím termín převzetí.".into());
             if self.step.get_untracked() == 2 {
@@ -1027,7 +1019,7 @@ impl Shop {
         }
         if !self.delivery_date_valid() && retry_key.is_none() {
             self.order_error
-                .set("Vyberte nový termín převzetí, nejdříve následující pracovní den.".into());
+                .set("Vyberte prosím dostupný termín převzetí v kalendáři.".into());
             self.go(1);
             return;
         }
@@ -1204,7 +1196,7 @@ fn Home() -> impl IntoView {
         auth_sent: RwSignal::new(false),
         auth_countdown: RwSignal::new(0),
         day: RwSignal::new(String::new()),
-        today: RwSignal::new(prague_today()),
+        earliest: RwSignal::new(None),
         slot: RwSignal::new(String::new()),
         step: RwSignal::new(0),
         cart_title: NodeRef::new(),
@@ -1866,11 +1858,28 @@ fn PickupDetails(shop: Shop) -> impl IntoView {
 }
 #[component]
 fn DeliveryFields(shop: Shop, prefix: &'static str) -> impl IntoView {
-    let earliest = Signal::derive(move || shop.earliest_delivery_date());
+    let select = Callback::new(move |date: chrono::NaiveDate| {
+        shop.check_delivery_date();
+        if selectable_date(date, shop.earliest.get_untracked()) {
+            shop.day.set(date.to_string());
+        }
+    });
+    let deadline = move || {
+        let day = shop.day.get().parse::<chrono::NaiveDate>().ok()?;
+        shop.options.with(|options| {
+            let last_day =
+                day.checked_sub_days(chrono::Days::new(u64::from(options.order_lead_days)))?;
+            Some(format!(
+                "Příjem objednávek na tento termín končí {} v {} (český čas). ",
+                last_day.format("%-d. %-m. %Y"),
+                options.order_cutoff_time
+            ))
+        })
+    };
     view! {
-        <DeliveryCalendar day=shop.day earliest pickup=Signal::derive(move ||shop.pickup.get())/>
+        <DeliveryCalendar day=shop.day earliest=shop.earliest pickup=Signal::derive(move ||shop.pickup.get()) on_select=select/>
         <label class="form-field checkout-time">{move ||if shop.pickup.get() {"Čas vyzvednutí"} else {"Čas doručení"}}<select required name=format!("{prefix}-time") prop:value=move ||shop.slot.get() on:change=move |ev|shop.slot.set(event_target_value(&ev))>{move ||shop.available_slots().into_iter().map(|slot|view! {<option value=slot.clone() selected=move ||shop.slot.get()==slot>{slot.clone()}</option>}).collect_view()}</select></label>
-        <p class="field-hint">{move ||if shop.pickup.get() {"Osobní odběr je možný v pracovní dny od následujícího pracovního dne. Vybraný termín potvrdíme po přijetí objednávky."} else {"Rozvážíme v pracovní dny od následujícího pracovního dne. Vybraný termín potvrdíme po přijetí objednávky."}}</p>
+        <p class="field-hint">{deadline}"Vybraný termín potvrdíme po přijetí objednávky."</p>
     }
 }
 #[component]

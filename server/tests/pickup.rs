@@ -235,6 +235,85 @@ async fn counts(app: &TestApp) -> Value {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
+async fn order_deadline_is_enforced_by_api_for_pickup_and_delivery() {
+    let app = TestApp::new().await;
+    let guest = app.client();
+    let admin = app.login("admin@example.test").await;
+    let pickup = enable(&app, &admin).await;
+    let fixtures = [
+        app.order_input(&guest, "delivery@example.test", None).await,
+        pickup_input(&app, &guest, &pickup["version"]).await,
+    ];
+    let path = "/api/admin/settings";
+    let mut settings = app.get(&admin, path).await;
+    assert_eq!(settings["order_lead_days"], 1);
+    assert_eq!(settings["order_cutoff_time"], "20:00");
+    for (field, invalid) in [
+        ("order_lead_days", json!(0)),
+        ("order_lead_days", json!(366)),
+        ("order_cutoff_time", json!("24:00")),
+        ("order_cutoff_time", json!("09:60")),
+        ("order_cutoff_time", json!("9:00")),
+    ] {
+        let mut bad = settings.clone();
+        bad[field] = invalid;
+        app.call(
+            &admin,
+            Method::PUT,
+            path,
+            Some(&bad),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let accepted = app.post(&guest, "/api/orders", &fixtures[0]).await;
+    settings["order_lead_days"] = json!(30);
+    settings["order_cutoff_time"] = json!("09:00");
+    let mut legacy = app
+        .call(&admin, Method::PUT, path, Some(&settings), StatusCode::OK)
+        .await;
+    for field in ["order_lead_days", "order_cutoff_time"] {
+        legacy.as_object_mut().unwrap().remove(field);
+    }
+    let saved = app
+        .call(&admin, Method::PUT, path, Some(&legacy), StatusCode::OK)
+        .await;
+    let options = app.get(&guest, "/api/delivery-options").await;
+    for field in ["order_lead_days", "order_cutoff_time"] {
+        assert_eq!(saved[field], settings[field]);
+        assert_eq!(options[field], settings[field]);
+    }
+    let before = counts(&app).await;
+    assert_eq!(
+        app.post(&guest, "/api/orders", &fixtures[0]).await["id"],
+        accepted["id"]
+    );
+    for fixture in &fixtures {
+        let mut stale = fixture.clone();
+        stale["idempotency_key"] = json!(Uuid::new_v4());
+        app.call(
+            &guest,
+            Method::POST,
+            "/api/orders",
+            Some(&stale),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    assert_eq!(counts(&app).await, before);
+    for mut fixture in fixtures {
+        fixture["idempotency_key"] = json!(Uuid::new_v4());
+        fixture["delivery_date"] = options["dates"][0]["value"].clone();
+        assert_eq!(
+            app.post(&guest, "/api/orders", &fixture).await["delivery_date"],
+            fixture["delivery_date"]
+        );
+    }
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
 async fn payment_on_receipt_switches_apply_to_new_delivery_and_pickup_orders() {
     let app = TestApp::new().await;
     let admin = app.login("admin@example.test").await;

@@ -718,7 +718,7 @@ function pickupSettingsForm(pickup) {
   field('Název odběrného místa', 'pickup_name', pickup.name, { maxlength: 200 }),
   field('Ulice a číslo odběrného místa', 'pickup_street', pickup.street, { maxlength: 250, autocomplete: 'off' }),
   el('div', { class: 'form-grid' }, field('Město odběrného místa', 'pickup_city', pickup.city, { maxlength: 100, autocomplete: 'off' }), field('PSČ odběrného místa', 'pickup_postal_code', formatPostalCode(pickup.postal_code), { maxlength: 8, inputmode: 'numeric', autocomplete: 'off', pattern: '[0-9 ]{5,8}' })),
-  field('Časová okna osobního odběru', 'pickup_slots', (pickup.slots || []).join('\n'), { kind: 'textarea', rows: 3, maxlength: 1000, placeholder: '08:00–10:00\n14:00–16:00', hint: 'Jedno okno na řádek. Odběr se nabízí od nejbližšího pracovního dne. Zákazník zvolí den i čas a obsluha je potvrdí.' }),
+  field('Časová okna osobního odběru', 'pickup_slots', (pickup.slots || []).join('\n'), { kind: 'textarea', rows: 3, maxlength: 1000, placeholder: '08:00–10:00\n14:00–16:00', hint: 'Jedno okno na řádek. Termíny odběru se řídí předstihem a uzávěrkou objednávek.' }),
   field('Pokyny k odběru', 'pickup_instructions', pickup.instructions, { kind: 'textarea', rows: 3, maxlength: 2000, placeholder: 'Například vstup do prodejny ze dvora.' }),
   field('Parkování zdarma', 'pickup_parking_free', pickup.parking_free !== false, { type: 'checkbox', hint: 'Informace se zobrazí u odběrného místa i v potvrzení objednávky.' }),
   el('div', { class: 'actions' }, el('button', { class: 'button primary', type: 'submit' }, 'Uložit osobní odběr'), button('Obnovit osobní odběr', async event => {
@@ -759,6 +759,8 @@ async function settingsPage() {
       free_delivery_from_cents: cents(data.get('free_delivery_from'), true),
       order_email: recipients.primary, additional_order_emails: recipients.additional,
       delivery_slots: readDeliverySlots(data) || [],
+      order_lead_days: Number(data.get('order_lead_days')),
+      order_cutoff_time: data.get('order_cutoff_time'),
       card_on_delivery_enabled: data.has('card_on_delivery_enabled'),
       cash_on_delivery_enabled: data.has('cash_on_delivery_enabled'),
       version: settings.version
@@ -770,11 +772,20 @@ async function settingsPage() {
       form.elements.order_email.value = settings.order_email
       form.elements.additional_order_emails.value = (settings.additional_order_emails || []).join('\n')
       form.elements.delivery_slots.value = (settings.delivery_slots || []).join('\n')
+      form.elements.order_lead_days.value = settings.order_lead_days ?? 1
+      form.elements.order_cutoff_time.value = settings.order_cutoff_time ?? '20:00'
       form.elements.card_on_delivery_enabled.checked = settings.card_on_delivery_enabled ?? true
       form.elements.cash_on_delivery_enabled.checked = settings.cash_on_delivery_enabled ?? true
       notify('Nastavení bylo uloženo.')
     } finally { controls.forEach(control => { control.disabled = false }) }
-  }) }, el('section', { class: 'handover-payments', 'aria-labelledby': 'handover-payments-title' },
+  }) }, el('section', { 'aria-labelledby': 'order-cutoff-title' },
+    el('h2', { id: 'order-cutoff-title' }, 'Uzávěrka objednávek'),
+    el('p', { class: 'section-note' }, 'Předstih se počítá v kalendářních dnech. Rozvoz i osobní odběr jsou možné jen v pracovní dny.'),
+    el('div', { class: 'form-grid' },
+      field('Kolik dní předem je nutné objednat', 'order_lead_days', settings.order_lead_days ?? 1, { type: 'number', min: 1, max: 365, step: 1, required: true }),
+      field('Čas uzávěrky (český čas)', 'order_cutoff_time', settings.order_cutoff_time ?? '20:00', { type: 'time', step: 60, required: true })),
+    el('p', { class: 'hint' }, 'Například při předstihu 2 dní a uzávěrce v 09:00 lze na středu objednat nejpozději v pondělí v 08:59.')),
+  el('section', { class: 'handover-payments', 'aria-labelledby': 'handover-payments-title' },
     el('h2', { id: 'handover-payments-title' }, 'Platby při převzetí'),
     el('p', { class: 'section-note' }, 'Vyberte, jak mohou zákazníci zaplatit při doručení i při osobním odběru.'),
     field('Povolit platbu kartou při převzetí', 'card_on_delivery_enabled', settings.card_on_delivery_enabled ?? true, { type: 'checkbox' }),

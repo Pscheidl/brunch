@@ -14,10 +14,10 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, post, put},
 };
-use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 #[path = "../../src/working_day.rs"]
 mod calendar;
-use calendar::working_day;
+use calendar::{first_order_date, working_day};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -433,10 +433,48 @@ struct Settings {
     order_email: String,
     additional_order_emails: Option<Vec<String>>,
     delivery_slots: Option<Vec<String>>,
+    order_lead_days: Option<i32>,
+    order_cutoff_time: Option<String>,
     banquet_minimum_quantity: Option<i32>,
     card_on_delivery_enabled: Option<bool>,
     cash_on_delivery_enabled: Option<bool>,
     version: i64,
+}
+
+struct OrderWindow {
+    lead_days: u16,
+    cutoff: NaiveTime,
+}
+
+impl OrderWindow {
+    fn parse(lead_days: i32, cutoff: &str) -> ApiResult<Self> {
+        if !(1..=365).contains(&lead_days) {
+            return Err(ApiError::bad_request(
+                "Předstih objednávek musí být 1 až 365 kalendářních dní.",
+            ));
+        }
+        let cutoff = NaiveTime::parse_from_str(cutoff, "%H:%M")
+            .ok()
+            .filter(|_| valid_clock(cutoff))
+            .ok_or_else(|| ApiError::bad_request("Zadejte čas uzávěrky ve formátu HH:MM."))?;
+        Ok(Self {
+            lead_days: lead_days as u16,
+            cutoff,
+        })
+    }
+
+    fn earliest(&self, now: DateTime<Utc>) -> Option<NaiveDate> {
+        first_order_date(now, self.lead_days, self.cutoff)
+    }
+}
+
+impl Settings {
+    fn order_window(&self) -> ApiResult<OrderWindow> {
+        OrderWindow::parse(
+            self.order_lead_days.unwrap_or(1),
+            self.order_cutoff_time.as_deref().unwrap_or("20:00"),
+        )
+    }
 }
 
 #[derive(FromRow)]
@@ -664,6 +702,7 @@ async fn update_settings(
 ) -> ApiResult<Json<Settings>> {
     auth::require_admin(&state, &headers).await?;
     input.order_email = email(&input.order_email)?;
+    input.order_window()?;
     if let Some(slots) = &mut input.delivery_slots {
         normalize_slots(slots)?;
     }
@@ -713,6 +752,8 @@ async fn update_settings(
              banquet_minimum_quantity=COALESCE($7, banquet_minimum_quantity),
              card_on_delivery_enabled=COALESCE($8, card_on_delivery_enabled),
              cash_on_delivery_enabled=COALESCE($9, cash_on_delivery_enabled),
+             order_lead_days=COALESCE($10, order_lead_days),
+             order_cutoff_time=COALESCE($11, order_cutoff_time),
              version=version+1, updated_at=now()
          WHERE id=1 AND version=$4 RETURNING *",
     )
@@ -725,6 +766,8 @@ async fn update_settings(
     .bind(input.banquet_minimum_quantity)
     .bind(input.card_on_delivery_enabled)
     .bind(input.cash_on_delivery_enabled)
+    .bind(input.order_lead_days)
+    .bind(input.order_cutoff_time)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| ApiError::conflict("Nastavení se mezitím změnilo. Načtěte aktuální údaje."))?;
@@ -732,25 +775,17 @@ async fn update_settings(
     Ok(Json(updated))
 }
 
-fn next_dates(today: NaiveDate) -> Vec<NaiveDate> {
-    (1..30)
-        .filter_map(|n| today.checked_add_days(Days::new(n)))
-        .filter(|date| working_day(*date))
-        .take(3)
-        .collect()
-}
-
 async fn delivery_options(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let (slots, postal_slots): (Vec<String>, Value) = sqlx::query_as(
-        "SELECT delivery_slots, COALESCE((SELECT jsonb_object_agg(postal_code,delivery_slots)
-         FROM delivery_areas WHERE active AND delivery_slots IS NOT NULL), '{}'::jsonb)
+    let (slots, postal_slots, lead_days, cutoff_time): (Vec<String>, Value, i32, String) =
+        sqlx::query_as(
+            "SELECT delivery_slots, COALESCE((SELECT jsonb_object_agg(postal_code,delivery_slots)
+         FROM delivery_areas WHERE active AND delivery_slots IS NOT NULL), '{}'::jsonb),
+         order_lead_days,order_cutoff_time
          FROM shop_settings WHERE id=1",
-    )
-    .fetch_one(&state.pool)
-    .await?;
-    let today = Utc::now()
-        .with_timezone(&chrono_tz::Europe::Prague)
-        .date_naive();
+        )
+        .fetch_one(&state.pool)
+        .await?;
+    let first = OrderWindow::parse(lead_days, &cutoff_time)?.earliest(Utc::now());
     let labels = [
         "Pondělí",
         "Úterý",
@@ -760,12 +795,26 @@ async fn delivery_options(State(state): State<AppState>) -> ApiResult<Json<Value
         "Sobota",
         "Neděle",
     ];
-    let dates: Vec<_> = next_dates(today).into_iter().map(|date| {
-        json!({"value":date.to_string(),"label":format!("{} {}. {}.",labels[date.weekday().num_days_from_monday() as usize],date.day(),date.month())})
-    }).collect();
-    Ok(Json(
-        json!({"dates":dates,"slots":slots,"postal_slots":postal_slots}),
-    ))
+    let dates: Vec<_> = first
+        .into_iter()
+        .flat_map(|date| date.iter_days())
+        .filter(|date| working_day(*date))
+        .take(3)
+        .map(|date| {
+            let weekday = labels[date.weekday().num_days_from_monday() as usize];
+            json!({
+                "value": date.to_string(),
+                "label": format!("{weekday} {}. {}.", date.day(), date.month())
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "dates": dates,
+        "slots": slots,
+        "postal_slots": postal_slots,
+        "order_lead_days": lead_days,
+        "order_cutoff_time": cutoff_time
+    })))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -897,13 +946,15 @@ impl OrderInput {
         Ok(())
     }
 
-    fn validate_delivery(&self, slots: &[String]) -> ApiResult<()> {
-        self.validate_delivery_at(slots, Utc::now())
-    }
-
-    fn validate_delivery_at(&self, slots: &[String], now: DateTime<Utc>) -> ApiResult<()> {
-        let today = now.with_timezone(&chrono_tz::Europe::Prague).date_naive();
-        if self.delivery_date <= today
+    fn validate_delivery(
+        &self,
+        slots: &[String],
+        window: &OrderWindow,
+        now: DateTime<Utc>,
+    ) -> ApiResult<()> {
+        if window
+            .earliest(now)
+            .is_none_or(|first| self.delivery_date < first)
             || !working_day(self.delivery_date)
             || !slots.contains(&self.delivery_slot)
         {
@@ -1175,6 +1226,7 @@ async fn create_order(
     let settings: Settings = sqlx::query_as("SELECT * FROM shop_settings WHERE id=1 FOR SHARE")
         .fetch_one(&mut *tx)
         .await?;
+    let order_window = settings.order_window()?;
     if (input.payment_method == "card_on_delivery"
         && settings.card_on_delivery_enabled != Some(true))
         || (input.payment_method == "cash_on_delivery"
@@ -1203,7 +1255,7 @@ async fn create_order(
             "Na zadané PSČ momentálně nerozvážíme. Zadejte adresu v podporované oblasti rozvozu.",
         ))?
     };
-    input.validate_delivery(&slots)?;
+    input.validate_delivery(&slots, &order_window, Utc::now())?;
     let ids: Vec<_> = input.items.iter().map(|i| i.product_id).collect();
     // The stable lock order prevents concurrent checkouts from overselling or deadlocking.
     let products: Vec<Product> =
@@ -1358,7 +1410,7 @@ async fn create_order(
     }
     let order = read_order(&mut tx, id, false).await?;
     if order.number.starts_with("TEST-") {
-        input.validate_delivery(&slots)?;
+        input.validate_delivery(&slots, &order_window, Utc::now())?;
         tx.commit().await?;
         return Ok(Json(order));
     }
@@ -1381,9 +1433,9 @@ async fn create_order(
         mail::enqueue(&mut tx, &order.email, &format!("Přijali jsme objednávku {}", order.number),
             &format!("Děkujeme za objednávku. Přijali jsme ji ke zpracování.\n{requested_time}\n\n{summary}\n\nPotřebujete něco změnit? Napište nám na {order_email} a uveďte číslo objednávky.{terms_copy}")).await?;
     }
-    // A checkout may wait on stock or rate-limit locks across Prague midnight.
-    // Roll back the whole new order if its day became unavailable while waiting.
-    input.validate_delivery(&slots)?;
+    // Stock or rate-limit locks may delay checkout past the Prague cutoff.
+    // Recheck the clock before committing any changes for this new order.
+    input.validate_delivery(&slots, &order_window, Utc::now())?;
     tx.commit().await?;
     Ok(Json(order))
 }
@@ -2241,14 +2293,22 @@ mod tests {
 
     #[test]
     fn delivery_skips_weekends_and_czech_holidays() {
-        let days = next_dates(NaiveDate::from_ymd_opt(2026, 4, 2).unwrap());
-        assert_eq!(days[0], NaiveDate::from_ymd_opt(2026, 4, 7).unwrap());
-        let christmas = next_dates(NaiveDate::from_ymd_opt(2026, 12, 23).unwrap());
-        assert_eq!(christmas[0], NaiveDate::from_ymd_opt(2026, 12, 28).unwrap());
+        let window = OrderWindow::parse(1, "20:00").unwrap();
+        for (now, expected) in [
+            ("2026-04-02T10:00:00Z", "2026-04-07"),
+            ("2026-12-23T10:00:00Z", "2026-12-28"),
+            ("2026-01-03T22:59:59Z", "2026-01-05"),
+            ("2026-01-03T23:00:00Z", "2026-01-05"),
+        ] {
+            assert_eq!(
+                window.earliest(now.parse().unwrap()),
+                Some(expected.parse().unwrap())
+            );
+        }
     }
 
     #[test]
-    fn delivery_date_expires_at_prague_midnight_in_winter_and_summer() {
+    fn delivery_closes_exactly_at_configured_prague_time_in_winter_and_summer() {
         let mut input: OrderInput = serde_json::from_value(json!({
             "idempotency_key":Uuid::new_v4(), "email":"guest@example.test",
             "street":"Test 1", "city":"Praha", "postal_code":"11000",
@@ -2258,23 +2318,33 @@ mod tests {
         }))
         .unwrap();
         let slots = ["07:00–09:00".to_string()];
-        for (date, before, midnight) in [
-            ("2026-01-05", "2026-01-04T22:59:59Z", "2026-01-04T23:00:00Z"),
-            ("2026-07-08", "2026-07-07T21:59:59Z", "2026-07-07T22:00:00Z"),
+        for (lead_days, cutoff, date, before, closed) in [
+            (
+                1,
+                "20:00",
+                "2026-01-06",
+                "2026-01-05T18:59:59Z",
+                "2026-01-05T19:00:00Z",
+            ),
+            (
+                2,
+                "09:00",
+                "2026-06-10",
+                "2026-06-08T06:59:59Z",
+                "2026-06-08T07:00:00Z",
+            ),
         ] {
+            let window = OrderWindow::parse(lead_days, cutoff).unwrap();
             input.delivery_date = date.parse().unwrap();
             assert!(
                 input
-                    .validate_delivery_at(&slots, before.parse().unwrap())
+                    .validate_delivery(&slots, &window, before.parse().unwrap())
                     .is_ok()
             );
-            let now: DateTime<Utc> = midnight.parse().unwrap();
-            assert!(input.validate_delivery_at(&slots, now).is_err());
-            assert!(
-                input
-                    .validate_delivery_at(&slots, now + chrono::Duration::days(1))
-                    .is_err()
-            );
+            let now = closed.parse().unwrap();
+            assert!(input.validate_delivery(&slots, &window, now).is_err());
+            input.delivery_date = input.delivery_date.succ_opt().unwrap();
+            assert!(input.validate_delivery(&slots, &window, now).is_ok());
         }
     }
 
@@ -2305,6 +2375,8 @@ mod tests {
             order_email: String::new(),
             additional_order_emails: None,
             delivery_slots: None,
+            order_lead_days: Some(1),
+            order_cutoff_time: Some("20:00".to_owned()),
             banquet_minimum_quantity: Some(30),
             card_on_delivery_enabled: Some(true),
             cash_on_delivery_enabled: Some(true),

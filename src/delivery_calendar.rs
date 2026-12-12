@@ -1,5 +1,6 @@
-use crate::working_day::working_day;
-use chrono::{Datelike, Days, Months, NaiveDate};
+use crate::catalog::DeliveryOptions;
+use crate::working_day::{first_order_date, working_day};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, Utc};
 use leptos::prelude::*;
 
 const WEEKDAYS: [&str; 7] = [
@@ -26,36 +27,20 @@ const MONTHS: [&str; 12] = [
     "Prosinec",
 ];
 
-pub fn prague_today() -> Option<NaiveDate> {
+pub fn current_instant() -> Option<DateTime<Utc>> {
     #[cfg(target_arch = "wasm32")]
     {
-        let options = js_sys::Object::new();
-        for (key, value) in [
-            ("timeZone", "Europe/Prague"),
-            ("year", "numeric"),
-            ("month", "2-digit"),
-            ("day", "2-digit"),
-            ("calendar", "gregory"),
-            ("numberingSystem", "latn"),
-        ] {
-            js_sys::Reflect::set(&options, &key.into(), &value.into()).ok()?;
-        }
-        let value: String = js_sys::Date::new_0()
-            .to_locale_date_string("sv-SE", &options)
-            .into();
-        value.parse().ok()
+        DateTime::from_timestamp_millis(js_sys::Date::now() as i64)
     }
     #[cfg(not(target_arch = "wasm32"))]
     None
 }
 
-pub fn earliest_date(
-    server_date: Option<NaiveDate>,
-    today: Option<NaiveDate>,
-) -> Option<NaiveDate> {
-    let mut earliest = server_date?;
-    if let Some(today) = today {
-        earliest = earliest.max(today.checked_add_days(Days::new(1))?);
+pub fn earliest_date(options: &DeliveryOptions, now: Option<DateTime<Utc>>) -> Option<NaiveDate> {
+    let mut earliest: NaiveDate = options.dates.first()?.value.parse().ok()?;
+    if let Some(now) = now {
+        let cutoff = NaiveTime::parse_from_str(&options.order_cutoff_time, "%H:%M").ok()?;
+        earliest = earliest.max(first_order_date(now, options.order_lead_days, cutoff)?);
     }
     while !working_day(earliest) {
         earliest = earliest.checked_add_days(Days::new(1))?;
@@ -80,8 +65,9 @@ pub fn date_label(date: NaiveDate) -> String {
 #[component]
 pub fn DeliveryCalendar(
     day: RwSignal<String>,
-    earliest: Signal<Option<NaiveDate>>,
+    earliest: RwSignal<Option<NaiveDate>>,
     pickup: Signal<bool>,
+    on_select: Callback<NaiveDate>,
 ) -> impl IntoView {
     let month = RwSignal::new(None::<NaiveDate>);
     Effect::new(move |_| {
@@ -133,21 +119,11 @@ pub fn DeliveryCalendar(
                         .take_while(move |d|d.month()==start.month()).map(move |date| {
                             let selectable = selectable_date(date, minimum);
                             let value = date.to_string();
-                            let selected = {
-                                let value = value.clone();
-                                move ||day.with(|day| *day==value)
-                            };
+                            let selected = move ||day.with(|day| *day==value);
                             view! {
                                 <button type="button" disabled=!selectable aria-label=date_label(date)
                                     aria-pressed=move ||selected().to_string()
-                                    on:click=move |_| {
-                                        // Recheck at the interaction, even if a stale button was rendered
-                                        // before midnight or its disabled attribute was changed manually.
-                                        let minimum = earliest_date(earliest.get_untracked(), prague_today());
-                                        if selectable_date(date, minimum) {
-                                            day.set(value.clone());
-                                        }
-                                    }>{date.day()}</button>
+                                    on:click=move |_|on_select.run(date)>{date.day()}</button>
                             }
                         }).collect_view();
                     (padding,days)
@@ -165,27 +141,45 @@ mod tests {
         value.parse().unwrap()
     }
 
+    fn options(server_date: &str, days: u16, cutoff: &str) -> DeliveryOptions {
+        serde_json::from_value(serde_json::json!({
+            "dates": [{"value": server_date, "label": server_date}], "slots": [],
+            "order_lead_days": days, "order_cutoff_time": cutoff,
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn stale_server_dates_never_allow_today_or_the_past() {
-        let first = earliest_date(Some(date("2026-11-23")), Some(date("2026-11-24")));
+        let now = Some("2026-11-24T18:59:59Z".parse().unwrap());
+        let options = options("2026-11-23", 1, "20:00");
+        let first = earliest_date(&options, now);
         assert_eq!(first, Some(date("2026-11-25")));
         assert!(!selectable_date(date("2026-11-23"), first));
         assert!(!selectable_date(date("2026-11-24"), first));
         assert!(selectable_date(date("2026-11-25"), first));
         assert!(!selectable_date(date("2026-11-28"), first));
+        let cutoff = Some("2026-11-24T19:00:00Z".parse().unwrap());
+        assert_eq!(earliest_date(&options, cutoff), Some(date("2026-11-26")));
     }
 
     #[test]
     fn server_floor_holidays_and_missing_options_remain_respected() {
         assert_eq!(
-            earliest_date(Some(date("2026-11-30")), Some(date("2026-11-24"))),
+            earliest_date(
+                &options("2026-11-30", 2, "09:00"),
+                Some("2026-11-24T08:00:00Z".parse().unwrap())
+            ),
             Some(date("2026-11-30"))
         );
         assert_eq!(
-            earliest_date(Some(date("2026-12-23")), Some(date("2026-12-23"))),
+            earliest_date(
+                &options("2026-12-23", 1, "20:00"),
+                Some("2026-12-23T07:00:00Z".parse().unwrap())
+            ),
             Some(date("2026-12-28"))
         );
-        assert_eq!(earliest_date(None, Some(date("2026-11-24"))), None);
+        assert_eq!(earliest_date(&DeliveryOptions::default(), None), None);
         assert!(!selectable_date(date("2026-11-25"), None));
     }
 }

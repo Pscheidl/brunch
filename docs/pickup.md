@@ -1,6 +1,6 @@
 # Osobní odběr
 
-Osobní odběr je samostatná volba vedle rozvozu. Je bez poplatku a nevyžaduje doručovací adresu zákazníka ani PSČ z oblasti rozvozu. Zákazník zadá kontaktní údaje, vybere pracovní den a časové okno. Nejbližší možný termín je následující pracovní den, české svátky se nenabízejí. Termín potvrdí obsluha.
+Osobní odběr je samostatná volba vedle rozvozu. Je bez poplatku a nevyžaduje doručovací adresu zákazníka ani PSČ z oblasti rozvozu. Zákazník zadá kontaktní údaje, vybere pracovní den a časové okno. Pro odběr platí stejný předstih a čas uzávěrky jako pro rozvoz. Nastavují se v administraci v části **Doprava a nastavení**. Kalendář vynechá víkendy i české svátky. Termín potvrdí obsluha.
 
 Pro spuštění je určeno odběrné místo Mysterium Gaudi na Strahově, parkování zdarma a odběr v pracovní dny v okně **08:00–17:00**. Tyto provozní hodnoty se zadávají v administraci. Migrace sama žádnou konkrétní adresu ani čas nezakládá a ponechá odběr vypnutý, dokud není nastaven.
 

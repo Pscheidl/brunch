@@ -1292,7 +1292,7 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         ("order_items", " - 'variant'"),
         (
             "shop_settings",
-            " - 'delivery_slots' - 'additional_order_emails' - 'banquet_minimum_quantity' - 'card_on_delivery_enabled' - 'cash_on_delivery_enabled'",
+            " - 'delivery_slots' - 'additional_order_emails' - 'banquet_minimum_quantity' - 'card_on_delivery_enabled' - 'cash_on_delivery_enabled' - 'order_lead_days' - 'order_cutoff_time'",
         ),
         ("delivery_areas", " - 'delivery_slots'"),
         (
@@ -1317,6 +1317,12 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         .unwrap();
     // A repeated application start must also preserve migrated data and history.
     migrate(&pool).await.unwrap();
+    let window: (i32, String) =
+        sqlx::query_as("SELECT order_lead_days, order_cutoff_time FROM shop_settings WHERE id=1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(window, (1, "20:00".to_owned()));
     let galleries: Vec<Vec<String>> = sqlx::query_scalar("SELECT images FROM products ORDER BY id")
         .fetch_all(&pool)
         .await

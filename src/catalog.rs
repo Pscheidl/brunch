@@ -207,6 +207,18 @@ pub struct DeliveryOptions {
     pub slots: Vec<String>,
     #[serde(default)]
     pub postal_slots: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default = "default_order_lead_days")]
+    pub order_lead_days: u16,
+    #[serde(default = "default_order_cutoff_time")]
+    pub order_cutoff_time: String,
+}
+
+fn default_order_lead_days() -> u16 {
+    1
+}
+
+fn default_order_cutoff_time() -> String {
+    "20:00".into()
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct DeliveryDate {

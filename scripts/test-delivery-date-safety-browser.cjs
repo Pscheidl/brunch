@@ -33,15 +33,15 @@ async function setup(browser, base, options = {}) {
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.clock.setFixedTime(new Date(options.now || '2026-11-22T22:59:59Z'))
+  await page.clock.setFixedTime(new Date(options.now || '2026-11-22T18:59:59Z'))
   const requests = []
   await page.route('**/api/**', async route => {
     const pathname = new URL(route.request().url()).pathname
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
     if (pathname === '/api/terms') return json({ version: 1, title: 'Obchodní podmínky', content: '## Testovací podmínky\n\nPodmínky pro místní test.', updated_at: '2026-11-21T12:00:00Z' })
     if (pathname === '/api/products') return json([product])
-    if (pathname === '/api/settings') return json({ delivery_fee_cents: 0, free_delivery_from_cents: null, delivery_postal_codes: ['11000'], online_payment_enabled: false })
-    if (pathname === '/api/delivery-options') return json({ dates: [{ value: '2026-11-23', label: 'Pondělí 23. listopadu' }], slots: ['09:00–10:00'] })
+    if (pathname === '/api/settings') return json({ delivery_fee_cents: 0, free_delivery_from_cents: null, delivery_postal_codes: ['11000'], online_payment_enabled: false, pickup: { enabled: true, name: 'Provozovna', slots: ['09:00–10:00'] } })
+    if (pathname === '/api/delivery-options') return json({ dates: [{ value: '2026-11-23', label: 'Pondělí 23. listopadu' }], slots: ['09:00–10:00'], order_lead_days: options.days ?? 1, order_cutoff_time: options.cutoff ?? '20:00' })
     if (pathname === '/api/auth/me') return json({ error: 'Nepřihlášen' }, 401)
     if (pathname === '/api/address-suggestions') return json([])
     if (pathname === '/api/orders') {
@@ -105,9 +105,9 @@ async function main() {
       await page.screenshot({ path: `${out}/past-dates-disabled.png` })
     })
 
-    await run(browser, base, 'Crossing Prague midnight at final submission returns to delivery without creating an order', {}, async test => {
+    await run(browser, base, 'Reaching the default 20:00 Prague cutoff at final submission returns to delivery without creating an order', {}, async test => {
       await review(test)
-      await test.page.clock.setFixedTime(new Date('2026-11-22T23:00:01Z'))
+      await test.page.clock.setFixedTime(new Date('2026-11-22T19:00:00Z'))
       await test.page.getByRole('button', { name: /Objednat s povinností platby/ }).click()
       await test.page.getByRole('heading', { name: 'Kam to přivezeme?', exact: true }).waitFor()
       assert.equal(test.requests.length, 0)
@@ -116,6 +116,22 @@ async function main() {
       await test.page.clock.setFixedTime(new Date('2026-11-24T08:00:00Z'))
       await test.page.evaluate(() => window.dispatchEvent(new Event('focus')))
       assert.equal(await test.calendar.locator('button[aria-pressed=true]').getAttribute('aria-label'), 'Středa 25. 11. 2026')
+    })
+
+    await run(browser, base, 'Two calendar days and 09:00 close Wednesday pickup on Monday even with the calendar open', {
+      now: '2026-11-23T07:59:59Z', days: 2, cutoff: '09:00'
+    }, async ({ page, form, calendar }) => {
+      assert.equal(await calendar.locator('button[aria-pressed=true]').getAttribute('aria-label'), 'Středa 25. 11. 2026')
+      await form.getByText('Příjem objednávek na tento termín končí 23. 11. 2026 v 09:00', { exact: false }).waitFor()
+      await form.getByRole('radio', { name: /Osobní odběr/ }).check()
+      const pickup = form.getByRole('group', { name: 'Kalendář odběru', exact: true })
+      const wednesday = pickup.getByRole('button', { name: 'Středa 25. 11. 2026', exact: true })
+      assert.equal(await wednesday.getAttribute('aria-pressed'), 'true')
+      await page.clock.setFixedTime(new Date('2026-11-23T08:00:00Z'))
+      await wednesday.evaluate(button => button.click())
+      assert(await wednesday.isDisabled())
+      assert.equal(await pickup.locator('button[aria-pressed=true]').getAttribute('aria-label'), 'Čtvrtek 26. 11. 2026')
+      await form.getByText('Příjem objednávek na tento termín končí 24. 11. 2026 v 09:00', { exact: false }).waitFor()
     })
 
     await run(browser, base, 'A lost successful response retries the original payload and key across midnight', { lostResponse: true }, async test => {
