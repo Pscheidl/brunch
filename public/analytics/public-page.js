@@ -1,7 +1,7 @@
 export const consentKey = 'brunch-cookie-consent-v1'
 
 export function validId(value) {
-  return typeof value === 'string' && /^G-[A-Z0-9]{1,62}$/.test(value)
+  return typeof value === 'string' && /^(?:G|GTM)-[A-Z0-9]{1,62}$/.test(value)
 }
 
 export function consent() {

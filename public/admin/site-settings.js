@@ -13,9 +13,9 @@ async function siteSettingsPage() {
   })
   const altInput = description.querySelector('input')
   altInput.readOnly = !selectedImage
-  const analytics = field('ID měření', 'google_analytics_measurement_id', settings.google_analytics_measurement_id || '', {
-    placeholder: 'G-XXXXXXXXXX', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': 'analytics-id-help',
-    hint: 'ID najdete v Google Analytics v části Administrátor → Datové streamy → Web po výběru datového streamu obchodu. Vymazáním ID a uložením změny měření vypnete.'
+  const analytics = field('ID měření GA4 nebo kontejneru GTM', 'google_analytics_measurement_id', settings.google_analytics_measurement_id || '', {
+    placeholder: 'G-XXXXXXXXXX nebo GTM-XXXXXXX', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': 'analytics-id-help',
+    hint: 'Pro přímé měření vložte ID webového datového streamu z Google Analytics. Pro měření přes Správce značek vložte ID webového kontejneru. Vymazáním pole a uložením změny měření vypnete.'
   })
   const analyticsInput = analytics.querySelector('input')
   analytics.querySelector('.hint').id = 'analytics-id-help'
@@ -40,9 +40,9 @@ async function siteSettingsPage() {
     const alt = String(data.get('hero_image_alt') || '').trim()
     if (!alt) throw new Error('Doplňte popis hlavní fotografie.')
     const measurementId = data.get('google_analytics_measurement_id').trim()
-    if (measurementId && !/^g-[a-z0-9]{1,62}$/i.test(measurementId)) {
+    if (measurementId && !/^(?:G|GTM)-[A-Z0-9]{1,62}$/i.test(measurementId)) {
       analyticsInput.focus()
-      throw new Error('Zadejte ID měření ve tvaru G- a za ním 1 až 62 písmen bez diakritiky nebo číslic.')
+      throw new Error('Zadejte ID s předponou G- nebo GTM- a za ní 1 až 62 písmen bez diakritiky nebo číslic.')
     }
     saving = true
     updateControls()
@@ -75,8 +75,8 @@ async function siteSettingsPage() {
       field('Veřejný kontaktní telefon', 'public_contact_phone', settings.public_contact_phone || '', { type: 'tel', maxlength: 40 }),
       field('Oblast rozvozu pro zákazníky', 'delivery_area_label', settings.delivery_area_label || '', { maxlength: 200, full: true, placeholder: 'Například Praha 1 až 5', hint: 'Krátký srozumitelný popis. Skutečnou dostupnost stále určují povolená PSČ v sekci Oblasti rozvozu.' })
     )),
-  el('section', { class: 'site-settings-section' }, el('h2', {}, 'Google Analytics 4'), analytics,
-    el('p', { class: 'hint' }, 'Po uložení ID zadejte adresu obchodu do testu instalace značky v GA4. Pro ověření měření otevřete obchod a v nastavení cookies zvolte Povolit. Návštěvu pak najdete v GA4 v přehledu V reálném čase.')),
+  el('section', { class: 'site-settings-section' }, el('h2', {}, 'Google Analytics a Správce značek'), analytics,
+    el('p', { class: 'hint' }, 'Při použití GTM nastavte a publikujte v kontejneru měření zobrazení stránek a nákupů do svého datového streamu GA4. Měření ověříte po povolení cookies v přehledu GA4 V reálném čase.')),
   el('div', { class: 'actions' }, reset, submit))
 
   function updatePreview() {

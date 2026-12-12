@@ -239,7 +239,6 @@ struct PaymentAccess {
 }
 #[derive(Serialize, FromRow)]
 struct PaymentStatus {
-    #[serde(skip)]
     environment: String,
     #[serde(skip)]
     store_id: String,

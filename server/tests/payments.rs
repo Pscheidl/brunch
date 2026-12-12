@@ -883,10 +883,9 @@ async fn overlapping_environments_bind_signatures_and_recovery_to_each_attempt()
     }
     let signer = SigningKey::<Sha256>::new(production_key);
     for (environment, id, order, input, checkout) in &attempts {
-        assert_eq!(
-            app.status(&admin, order, input).await["checkout_url"],
-            checkout.as_str()
-        );
+        let status = app.status(&admin, order, input).await;
+        assert_eq!(status["checkout_url"], checkout.as_str());
+        assert_eq!(status["environment"], *environment);
         let notice = serde_json::to_vec(&json!({"event":"payment.succeeded.v1", "data":{
             "transaction_id":"shared-transaction","session_id":"shared-session","merchant_reference":id,
             "amount":{"currency":"CZK","value":input["expected_total_cents"]},"status":"SUCCESS"}})).unwrap();

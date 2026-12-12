@@ -243,9 +243,15 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn analytics_configuration_is_in_public_html_before_the_storefront_loads() {
     let app = TestApp::new().await;
-    let attribute = "data-analytics-measurement-id";
-    let id = "G-SSR123456";
     let product = app.product("Houstička", true).await;
+    for id in ["G-SSR123456", "GTM-SSR123456"] {
+        verify_analytics_html(&app, product, id).await;
+    }
+    app.close().await;
+}
+
+async fn verify_analytics_html(app: &TestApp, product: i64, id: &str) {
+    let attribute = "data-analytics-measurement-id";
     let empty = format!("{attribute}=\"\"");
     let local_script = "<script src=\"/analytics/initialize.js\"></script>";
     let google_loader = "https://www.googletagmanager.com/gtag/js";
@@ -267,7 +273,20 @@ async fn analytics_configuration_is_in_public_html_before_the_storefront_loads()
         let csp = response.headers()["content-security-policy"]
             .to_str()
             .unwrap();
-        assert!(csp.contains(google_loader) && csp.contains("https://*.google-analytics.com"));
+        let scripts = csp
+            .split(';')
+            .find(|directive| directive.trim_start().starts_with("script-src "))
+            .unwrap();
+        assert!(csp.contains("https://*.google-analytics.com"));
+        if id.starts_with("GTM-") {
+            assert!(
+                scripts
+                    .split_whitespace()
+                    .any(|src| src == "https://www.googletagmanager.com")
+            );
+        } else {
+            assert!(scripts.ends_with(google_loader));
+        }
         let html = response.text().await.unwrap();
         let root = html
             .split_once("<html ")
@@ -289,8 +308,15 @@ async fn analytics_configuration_is_in_public_html_before_the_storefront_loads()
         let google_script = format!(
             "<script async referrerpolicy=\"no-referrer\" src=\"{google_loader}?id={id}\"></script>"
         );
-        assert!(head.find(&google_script).unwrap() > local, "{path}");
-        assert_eq!(html.matches(google_loader).count(), 1);
+        if id.starts_with("GTM-") {
+            assert!(
+                !html.contains("https://www.googletagmanager.com"),
+                "GTM must wait for consent"
+            );
+        } else {
+            assert!(head.find(&google_script).unwrap() > local, "{path}");
+            assert_eq!(html.matches(google_loader).count(), 1);
+        }
     }
     for path in [
         "/?login_token=private",
@@ -335,7 +361,6 @@ async fn analytics_configuration_is_in_public_html_before_the_storefront_loads()
         assert!(html.contains(&empty));
         assert!(!html.contains(google_loader) && !html.contains(local_script));
     }
-    app.close().await;
 }
 
 #[tokio::test]

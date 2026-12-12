@@ -1,9 +1,10 @@
-// The server includes this classic script immediately before the async Google tag.
+// Initialize consent before either Google library can process events.
 (() => {
   const id = document.documentElement.dataset.analyticsMeasurementId
-  if (!/^G-[A-Z0-9]{1,62}$/.test(id)) return
+  if (!/^(?:G|GTM)-[A-Z0-9]{1,62}$/.test(id)) return
+  const container = id.startsWith('GTM-')
 
-  window['ga-disable-' + id] = true
+  if (!container) window['ga-disable-' + id] = true
   window.dataLayer = window.dataLayer || []
   window.gtag = function () { window.dataLayer.push(arguments) }
   window.gtag('consent', 'default', {
@@ -15,10 +16,12 @@
     cookie_expires: 365 * 86400, cookie_update: false, page_location: location.origin + '/',
     page_referrer: '', page_title: 'Brunch Éra'
   })
-  window.gtag('js', new Date())
-  window.gtag('config', id, { send_page_view: false })
+  if (!container) {
+    window.gtag('js', new Date())
+    window.gtag('config', id, { send_page_view: false })
+  }
 
-  const src = 'https://www.googletagmanager.com/gtag/js?id=' + id
+  const src = 'https://www.googletagmanager.com/' + (container ? 'gtm.js' : 'gtag/js') + '?id=' + id
   const loaded = new Promise(resolve => {
     function onLoad(event) {
       if (event.target instanceof HTMLScriptElement && event.target.src === src) {
@@ -28,5 +31,25 @@
     }
     document.addEventListener('load', onLoad, true)
   })
-  window.brunchAnalyticsTag = { id, loaded }
+  let started = false
+  function loadContainer() {
+    if (!container || started) return
+    started = true
+    window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' })
+    const script = document.createElement('script')
+    script.async = true
+    script.referrerPolicy = 'no-referrer'
+    script.src = src
+    document.head.append(script)
+  }
+  // Capture the checkout handoff before the storefront consumes its one-use
+  // session keys. The first screen on these visits is a private dialog.
+  let opensCheckout = false
+  if (location.pathname === '/' && !location.search && !location.hash) {
+    try {
+      opensCheckout = ['brunch-payment-resume', 'brunch-team-import', 'brunch-selected-address', 'brunch-selected-billing']
+        .some(key => Object.hasOwn(sessionStorage, key))
+    } catch { /* No saved checkout when storage is disabled. */ }
+  }
+  window.brunchAnalyticsTag = { id, container, loaded, loadContainer, opensCheckout }
 })()

@@ -9,7 +9,7 @@ const http = require('node:http')
 const orderId = 'f542a8e9-61c2-4dfd-b389-0660605a191e'
 const product = { id: 1, name: 'Testovací svačina', description: 'Test platby', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, ingredients: 'Mouka', allergens: 'Lepek', image: '', active: true, stock: 99, version: 1 }
 const expiresAt = '2026-10-24T09:00:00Z'
-const order = { id: orderId, number: 'BE-001', status: 'awaiting_payment', payment_method: 'card', payment_status: 'unpaid', payment_expires_at: expiresAt, subtotal_cents: 12000, delivery_fee_cents: 0, total_cents: 12000, email: 'test@example.test', street: 'Testovací 1', city: 'Praha', postal_code: '11000', delivery_date: '2026-10-26', delivery_slot: '09:00–10:00', created_at: '2026-10-24T08:00:00Z', version: 1, items: [{ product_id: 1, name: product.name, quantity: 1, unit_price_cents: 12000, total_cents: 12000 }] }
+const order = { id: orderId, number: 'BR-00000001', status: 'awaiting_payment', payment_method: 'card', payment_status: 'unpaid', payment_expires_at: expiresAt, subtotal_cents: 12000, delivery_fee_cents: 0, total_cents: 12000, email: 'test@example.test', street: 'Testovací 1', city: 'Praha', postal_code: '11000', delivery_date: '2026-10-26', delivery_slot: '09:00–10:00', created_at: '2026-10-24T08:00:00Z', version: 1, items: [{ product_id: 1, name: product.name, quantity: 1, unit_price_cents: 12000, total_cents: 12000 }] }
 const pending = { status: 'awaiting_payment', payment_status: 'unpaid', checkout_url: null, payment_state: 'pending', expires_at: expiresAt }
 const ready = { ...pending, payment_state: 'ready', checkout_url: 'https://checkout.teya.com/mock-session' }
 const paid = { status: 'new', payment_status: 'paid', checkout_url: null, payment_state: 'paid' }
@@ -107,6 +107,20 @@ async function seed(page, base) {
     sessionStorage.setItem(`brunch-payment-recovery-${value.order.id}`, JSON.stringify(value))
   }, recovery)
 }
+async function observePurchases(page, base) {
+  await page.addInitScript(origin => {
+    if (location.origin !== origin) return
+    localStorage.setItem('brunch-cookie-consent-v1', 'granted')
+    window.addEventListener('brunch:purchase', event => {
+      const received = JSON.parse(sessionStorage.getItem('test-purchases') || '[]')
+      received.push(event.detail)
+      sessionStorage.setItem('test-purchases', JSON.stringify(received))
+    })
+  }, base)
+}
+async function purchases(page) {
+  return page.evaluate(() => JSON.parse(sessionStorage.getItem('test-purchases') || '[]'))
+}
 async function run(browser, base, name, work, options = {}) {
   const test = await setup(browser, base, options)
   try {
@@ -173,16 +187,28 @@ async function main() {
     } })
 
     await run(browser, base, 'Changing to another enabled method after a lost response checks the original order', async ({ page, requests }) => {
+      await observePurchases(page, base)
       await review(page, base)
       const submit = page.getByRole('button', { name: /Objednat s povinností platby/ })
       await submit.click()
       await page.locator('[data-checkout-step=payment] .api-message.error').waitFor()
+      assert.deepEqual(await purchases(page), [], 'A click or lost response must not count as a purchase')
       await page.locator('input[value=cash_on_delivery]').check()
       await page.getByRole('button', { name: 'Ověřit původní objednávku' }).click()
       await page.getByRole('heading', { name: 'Dobrá pauza je na dohled.' }).waitFor()
       assert.equal(requests.orders.length, 2)
       assert.deepEqual(requests.orders[0], requests.orders[1])
       assert.deepEqual(requests.verifyOnly, [false, true])
+      const received = await purchases(page)
+      assert.equal(received.length, 1)
+      assert.equal(received[0].transaction_id, order.number)
+      assert.equal(received[0].currency, 'CZK')
+      assert.equal(received[0].value, 120)
+      assert.equal(received[0].shipping, 0)
+      assert.deepEqual(received[0].items, [{ item_id: '1', item_name: product.name, price: 120, quantity: 1 }])
+      for (const privateValue of [order.email, order.street, orderId, requests.orders[0].idempotency_key]) {
+        assert(!JSON.stringify(received).includes(privateValue))
+      }
     }, { lostCreateResponse: true, createdOrder: { ...order, status: 'new', payment_method: 'card_on_delivery' } })
 
     const closedPayments = { card_on_delivery_enabled: false, cash_on_delivery_enabled: false }
@@ -380,6 +406,7 @@ async function main() {
 
     for (const status of ['cancelled', 'expired']) {
       await run(browser, base, `Verified staging checkout closes its ${status} test order without prompting for payment`, async ({ page, requests }) => {
+        await observePurchases(page, base)
         await review(page, base)
         await page.locator('input[value=card]').check()
         await page.getByText('Testovací brána Teya', { exact: false }).waitFor()
@@ -395,6 +422,7 @@ async function main() {
         assert.equal(await page.evaluate(() => sessionStorage.getItem('brunch-payment-recovery')), null)
         assert.equal(await page.evaluate(id => sessionStorage.getItem(`brunch-payment-recovery-${id}`), orderId), null)
         assert.equal(await page.evaluate(() => sessionStorage.getItem('brunch-order-attempt')), null)
+        assert.deepEqual(await purchases(page), [], 'Staging checkout must not count as a sale')
       }, { environment: 'staging', createdOrder: { ...order, number: 'TEST-BE-001' }, payment: (route, json) => json({ ...pending, status, payment_state: 'paid' }) })
     }
 
@@ -430,11 +458,13 @@ async function main() {
     }, { payment: (route, json) => json({ ...paid, status: 'expired', payment_status: 'refunded' }) })
 
     await run(browser, base, 'Review keeps recovery and does not offer another payment', async ({ page }) => {
+      await observePurchases(page, base)
       await seed(page, base)
       await page.goto(`${base}/?payment_return=${orderId}`)
       await page.getByText('Platbu musí ověřit obsluha.', { exact: false }).waitFor()
       assert.equal(await page.getByRole('button', { name: 'Pokračovat k platbě', exact: true }).count(), 0)
       assert(await page.evaluate(() => sessionStorage.getItem('brunch-payment-recovery')))
+      assert.deepEqual(await purchases(page), [], 'A payment under review must not count as a purchase')
     }, { payment: (route, json) => json({ ...pending, payment_state: 'review' }) })
 
     for (const paymentState of ['pending', 'ready', 'review']) {

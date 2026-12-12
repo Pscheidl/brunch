@@ -127,7 +127,7 @@ async function loadTeam() {
         try {
           const exported = await api(`/api/team-orders/${team.id}/export`)
           sessionStorage.setItem('brunch-team-import', JSON.stringify(exported))
-          location.assign('/#team-checkout')
+          location.assign('/')
         } catch (e) { error(card, e); trigger.disabled = false }
       }))
     } else {

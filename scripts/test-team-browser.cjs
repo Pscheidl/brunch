@@ -131,7 +131,7 @@ async function mock(context, authenticated) {
     await page.getByText('Výběr je uzavřený. Případnou změnu domluvte přímo s organizátorem.', { exact: true }).waitFor()
     assert.equal(await page.getByRole('button', { name: 'Uložit výběr', exact: true }).count(), 0)
     await organizer.getByRole('button', { name: 'Přenést do objednávky', exact: true }).click()
-    await organizer.waitForURL(`${base}/#team-checkout`)
+    await organizer.waitForURL(`${base}/`)
     const imported = JSON.parse(await organizer.evaluate(() => sessionStorage.getItem('brunch-team-import')))
     assert.deepEqual(imported.items, [{ product_id: 1, quantity: 70000, variant: 'Sýr' }])
     assert.equal(imported.team_id, 'team-test')

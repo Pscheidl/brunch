@@ -136,7 +136,7 @@ async function loadAddresses() {
       el('p', {}, `${address.name}${address.organization ? ` · ${address.organization}` : ''}`),
       el('p', {}, `${address.street}, ${address.postal_code} ${address.city}`), el('p', { class: 'muted' }, address.notes),
       el('div', { class: 'actions' }, button('Použít pro nákup', () => {
-        try { setSession('brunch-selected-address', address); location.assign('/?checkout=1') }
+        try { setSession('brunch-selected-address', address); location.assign('/') }
         catch (error) { target.prepend(message(error.message, true)) }
       }, 'primary'), button('Upravit', () => addressForm(address)), button('Odstranit', () => deleteAddress(address), 'danger')))))
     if (!state.addresses.length) target.append(el('p', { class: 'muted' }, 'Uložte si kancelář nebo jiné místo, kam objednáváte.'))
@@ -189,7 +189,7 @@ async function loadProfileBilling() {
       target.prepend(message('Výchozí fakturační údaje byly uloženy.'))
     }))
     if (value.version) target.append(button('Použít pro další objednávku', () => {
-      try { setSession('brunch-selected-billing', value); location.assign('/?checkout=1') }
+      try { setSession('brunch-selected-billing', value); location.assign('/') }
       catch (error) { target.prepend(message(error.message, true)) }
     }))
   } catch (error) { target.replaceChildren(message(error.message, true), button('Zkusit znovu', loadProfileBilling)) }

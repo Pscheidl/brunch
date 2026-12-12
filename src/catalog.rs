@@ -297,6 +297,8 @@ pub struct OrderItem {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct PaymentResponse {
+    #[serde(default)]
+    pub environment: String,
     pub status: String,
     pub payment_status: String,
     pub checkout_url: Option<String>,
@@ -307,6 +309,8 @@ pub struct PaymentResponse {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PaymentRecovery {
+    #[serde(default)]
+    pub resume_on_public_page: Option<bool>,
     pub payment_environment: Option<String>,
     pub order: Order,
     pub idempotency_key: String,

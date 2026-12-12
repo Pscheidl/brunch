@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod cart_storage;
+mod purchase;
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -275,6 +276,24 @@ fn save_payment_recovery(recovery: &PaymentRecovery) -> bool {
     storage_set("brunch-payment-recovery", Some(&value), true);
     storage_get(&key, true).as_deref() == Some(value.as_str())
         && storage_get("brunch-payment-recovery", true).as_deref() == Some(value.as_str())
+}
+
+fn saved_payment_recovery(order_id: Option<&str>) -> Option<PaymentRecovery> {
+    let value = order_id
+        .and_then(|id| storage_get(&format!("brunch-payment-recovery-{id}"), true))
+        .or_else(|| storage_get("brunch-payment-recovery", true))?;
+    serde_json::from_str(&value).ok()
+}
+
+async fn payment_status(
+    order_id: &str,
+    idempotency_key: &str,
+) -> Result<PaymentResponse, api::ApiError> {
+    api::post(
+        &format!("/api/orders/{order_id}/payment"),
+        &serde_json::json!({"idempotency_key": idempotency_key}),
+    )
+    .await
 }
 
 fn redirect_to_payment(url: &str) -> bool {
@@ -764,11 +783,7 @@ impl Shop {
             return;
         };
         spawn_local(async move {
-            let result = api::post::<PaymentResponse>(
-                &format!("/api/orders/{}/payment", recovery.order.id),
-                &serde_json::json!({"idempotency_key": recovery.idempotency_key}),
-            )
-            .await;
+            let result = payment_status(&recovery.order.id, &recovery.idempotency_key).await;
             if self.payment_generation.get_untracked() != generation {
                 return;
             }
@@ -785,6 +800,7 @@ impl Shop {
             match result {
                 Ok(payment) => {
                     let mut updated = recovery;
+                    purchase::dispatch(&updated.order, Some(&payment));
                     updated.order.status = payment.status;
                     updated.order.payment_status = payment.payment_status;
                     updated.order.payment_expires_at = payment.expires_at;
@@ -1066,6 +1082,12 @@ impl Shop {
                     let online = order.needs_online_payment_check();
                     if online {
                         let recovery = PaymentRecovery {
+                            resume_on_public_page: Some(
+                                cart_storage::has_consent()
+                                    && self.settings.with_untracked(|settings| {
+                                        !settings.google_analytics_measurement_id.is_empty()
+                                    }),
+                            ),
                             payment_environment: body["payment_environment"]
                                 .as_str()
                                 .map(str::to_owned),
@@ -1076,6 +1098,25 @@ impl Shop {
                         self.payment_recovery.set(Some(recovery));
                         self.payment_state.set("pending".into());
                     } else {
+                        if order.payment_method == "card"
+                            && order.payment_status == "paid"
+                            && cart_storage::has_consent()
+                            && self
+                                .settings
+                                .with_untracked(|s| !s.google_analytics_measurement_id.is_empty())
+                        {
+                            // An idempotent retry can return a paid order before polling starts.
+                            let order = order.clone();
+                            spawn_local(async move {
+                                if let Ok(payment) =
+                                    payment_status(&order.id, &idempotency_key).await
+                                {
+                                    purchase::dispatch(&order, Some(&payment));
+                                }
+                            });
+                        } else {
+                            purchase::dispatch(&order, None);
+                        }
                         storage_set("brunch-order-attempt", None, true);
                         self.attempt.set(None);
                     }
@@ -1248,8 +1289,12 @@ fn Home() -> impl IntoView {
     let category = RwSignal::new(String::new());
     let search = RwSignal::new(String::new());
     let restored = RwSignal::new(false);
+    let open_saved_checkout = RwSignal::new(false);
     Effect::new(move |_| {
         if restored.get_untracked() {
+            return;
+        }
+        if purchase::redirect_gateway_return() {
             return;
         }
         shop.restore_cart();
@@ -1275,6 +1320,7 @@ fn Home() -> impl IntoView {
             .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
         {
             apply_saved_address(shop, &address);
+            open_saved_checkout.set(true);
             storage_set("brunch-selected-address", None, true);
         }
         if let Some(billing) = storage_get("brunch-selected-billing", true)
@@ -1285,6 +1331,7 @@ fn Home() -> impl IntoView {
             shop.details.billing_address.set(billing.address);
             shop.details.billing_company_id.set(billing.company_id);
             shop.details.billing_tax_id.set(billing.tax_id);
+            open_saved_checkout.set(true);
             storage_set("brunch-selected-billing", None, true);
         }
         let signin_target =
@@ -1296,14 +1343,9 @@ fn Home() -> impl IntoView {
         restored.set(true);
         shop.load_terms();
         shop.refresh();
-        let payment_return = take_query_parameter("payment_return");
-        let saved_payment = payment_return
-            .as_ref()
-            .and_then(|id| storage_get(&format!("brunch-payment-recovery-{id}"), true))
-            .or_else(|| storage_get("brunch-payment-recovery", true));
-        if let Some(recovery) =
-            saved_payment.and_then(|value| serde_json::from_str::<PaymentRecovery>(&value).ok())
-        {
+        let payment_return =
+            take_query_parameter("payment_return").or_else(purchase::take_clean_return);
+        if let Some(recovery) = saved_payment_recovery(payment_return.as_deref()) {
             let returned_to_order = payment_return.as_deref() == Some(recovery.order.id.as_str());
             shop.payment_recovery.set(Some(recovery));
             if returned_to_order {
@@ -1369,7 +1411,9 @@ fn Home() -> impl IntoView {
                 open_dialog(shop.product_dialog);
             }
             import_team_cart(shop);
-            if take_query_parameter("checkout").as_deref() == Some("1") {
+            if take_query_parameter("checkout").as_deref() == Some("1")
+                || open_saved_checkout.get_untracked()
+            {
                 shop.open_cart();
             }
         }

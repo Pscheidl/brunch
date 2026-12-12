@@ -441,6 +441,8 @@ async fn analytics_measurement_id_validates_publishes_and_survives_older_admin_f
         "123456789",
         "UA-123456-1",
         "G-",
+        "GTM-",
+        "GTM-foo/123",
         "G-12 34",
         "G-ÅB",
         "G-X&tag=1",
@@ -460,6 +462,15 @@ async fn analytics_measurement_id_validates_publishes_and_survives_older_admin_f
         .await;
     }
     assert_eq!(app.get(&admin, ADMIN).await, saved);
+
+    let mut switched = saved;
+    switched[FIELD] = json!(" gtm-a1b2c3 ");
+    let expected = "GTM-A1B2C3";
+    let saved = app
+        .call(&admin, Method::PUT, ADMIN, Some(&switched), StatusCode::OK)
+        .await;
+    assert_eq!(saved[FIELD], expected);
+    assert_eq!(app.get(&guest, "/api/settings").await[FIELD], expected);
 
     let mut old_form = saved;
     old_form.as_object_mut().unwrap().remove(FIELD);

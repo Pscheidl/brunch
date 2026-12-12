@@ -150,20 +150,33 @@ async fn security(State(state): State<AppState>, request: Request, next: Next) -
         }
     }
     let mut response = next.run(request).await;
-    let tagged = response
-        .extensions()
-        .get::<analytics::GoogleTag>()
-        .is_some();
+    let tag = response.extensions().get::<analytics::GoogleTag>().copied();
     let h = response.headers_mut();
     h.insert(
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),
     );
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    let content_policy = if tagged {
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.googletagmanager.com/gtag/js; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-    } else {
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    macro_rules! google_policy {
+        ($script_source:literal) => {
+            concat!(
+                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ", $script_source,
+                "; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; ",
+                "connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; ",
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            )
+        };
+    }
+    let content_policy = match tag {
+        Some(analytics::GoogleTag::Analytics) => {
+            google_policy!("https://www.googletagmanager.com/gtag/js")
+        }
+        Some(analytics::GoogleTag::TagManager) => {
+            google_policy!("https://www.googletagmanager.com")
+        }
+        None => {
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        }
     };
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     h.insert(

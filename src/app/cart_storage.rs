@@ -19,7 +19,7 @@ struct SavedBasket {
     variants: BTreeMap<i64, String>,
 }
 
-fn has_consent() -> bool {
+pub(super) fn has_consent() -> bool {
     storage_get(CONSENT, false).as_deref() == Some("granted")
 }
 

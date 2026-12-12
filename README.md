@@ -30,8 +30,8 @@ Sekce **Administrátoři** umožňuje přidat správce podle e-mailu a hesla, na
 - Před vystavením první faktury vyplňte sekci **Fakturační údaje**. V detailu objednávky doplňte odběratele, datum plnění a splatnost. Plátce DPH zadá sazbu u každé položky a účtované dopravy. Vystavenou fakturu s vlastním číslem můžete kdykoli znovu otevřít, vytisknout nebo uložit jako PDF přes tiskový dialog.
 - V sekci **Doprava a nastavení** nastavíte cenu dopravy, hranici dopravy zdarma, příjemce objednávek a výchozí časová okna. V **Oblastech rozvozu** lze obsluhovaná PSČ přidávat, měnit a vypínat. U jednotlivého PSČ můžete výchozí okna nahradit vlastními. Mezery v PSČ se ignorují.
 - V **Doprava a nastavení** můžete samostatně vypnout osobní odběr, platbu kartou při převzetí a platbu hotově při převzetí. Obě platby při převzetí platí pro rozvoz i odběr. Pro prodej pouze s online platbou nejprve zapněte produkční bránu v **Platby Teya** a poté vypněte obě platby při převzetí.
-- V **Obecné nastavení webu → Google Analytics 4** vložte **ID měření** webového datového streamu (například `G-XXXXXXXXXX`) a klikněte na **Uložit a zveřejnit**. Prázdné pole měření vypíná. Měření veřejných stránek se spustí až po souhlasu návštěvníka. Volbu lze změnit v zápatí přes **Nastavení cookies**. [Kde najít ID měření v Google Analytics](https://support.google.com/analytics/answer/12270356?hl=cs)
-- Po uložení ID se skript Googlu načítá přímo v hlavičce veřejných stránek i před volbou cookies. V nastavení značky v GA4 můžete otestovat instalaci zadáním adresy obchodu. Pro kontrolu samotného měření otevřete obchod, v nastavení cookies zvolte **Povolit** a v GA4 otevřete **Přehledy → V reálném čase**.
+- V **Obecné nastavení webu → Google Analytics a Správce značek** vložte ID pro přímé GA4 (`G-…`) nebo webový kontejner Google Tag Manageru (`GTM-…`) a klikněte na **Uložit a zveřejnit**. Prázdné pole měření vypíná. [Nastavení měření návštěvnosti a nákupů](#měření-návštěvnosti-a-nákupů)
+- V přímém režimu se knihovna GA4 načítá v hlavičce veřejných stránek i před volbou cookies. Kontejner GTM se načte až po souhlasu. Pro kontrolu měření otevřete obchod, v nastavení cookies zvolte **Povolit** a v GA4 otevřete **Přehledy → V reálném čase**.
 - **Zákazníci** zobrazí účty a počty všech objednávek přiřazených podle e-mailu. Existence účtu sama nepotvrzuje ověření adresy. V sekci **E-maily** můžete listovat historií po 25 zprávách. Tlačítkem **Minulý měsíc** přejdete na předchozí kalendářní měsíc. V poli **Měsíc vytvoření** můžete vybrat i starší období. Tlačítko **Napsat hromadný e-mail** zobrazí počet různých adres z objednávek včetně nákupů bez přihlášení. Rozeslání potvrďte po vyplnění předmětu a textu. Každému příjemci přijde samostatná zpráva.
 
 Pro ranní kontrolu otevřete **Objednávky** a zvolte **Dnes**, případně **Zítra** nebo konkrétní **Den doručení**. Filtr vybírá požadovaný den doručení bez ohledu na datum vytvoření objednávky. Lze ho kombinovat se stavem a hledáním, platí i při stránkování. **Všechny dny** zruší pouze omezení na den. Rychlé volby se řídí časovým pásmem Europe/Prague. Pro kontrolu objednávek určených k přípravě sledujte jejich stav, zejména nevyřizujte objednávky čekající na online platbu, zrušené nebo vypršelé.
@@ -45,6 +45,19 @@ Příjemce objednávek nastavíte v **Doprava a nastavení**. **Hlavní e-mail p
 U platby při doručení oznámení vznikne hned po přijetí objednávky, u online platby až po ověřené úhradě. Všichni nastavení příjemci dostávají také upozornění na pozdní platbu uzavřené objednávky. Zákazník dostává vlastní potvrzení, před online úhradou nejprve zprávu o čekání na platbu. E-maily obsahují den a časové okno doručení, položky, množství, ceny, způsob platby, adresu a kontakty. Objednávky zůstávají dostupné v administraci i při potížích s doručením zprávy.
 
 Platba při doručení přejde rovnou do stavu „Přijata“. Online objednávka nejprve čeká na zaplacení a přijme se až po ověření úhrady u Teya. Dále stavy postupují `přijata → potvrzena → na cestě → doručena`. Před doručením lze nezaplacenou objednávku zrušit, čímž se rezervované kusy jednou vrátí. Platbu při doručení lze zaznamenat na cestě nebo při doručení. Online platbu ověřuje server, ručně ji označit za přijatou nelze. Nezaplacenou online objednávku lze stornovat až po ověření konečného neúspěchu nebo expirace relace u Teya. Doručená objednávka musí být zaplacená. Po vrácení celé platby zvolte v detailu objednávky **Označit jako refundováno**. Pokud potřebujete před doručením zrušit i samotnou objednávku, po zaevidování refundace ji samostatně stornujte.
+
+## Měření návštěvnosti a nákupů
+
+Přímé GA4 začne po zadání ID a souhlasu návštěvníka měřit zobrazení veřejných stránek a nákupy. Při přechodu na GTM nejprve připravte a publikujte webový kontejner podle následujících kroků. Až poté v administraci obchodu zaměňte `G-…` za `GTM-…`. Použijete-li v kontejneru původní ID měření GA4, nákupy i návštěvnost navážou na dosavadní přehledy.
+
+1. V GTM přidejte **značku Google** s vaším `G-…`. Použijte spouštěč typu **Vlastní událost** s názvem `brunch_analytics_ready`, vyžadujte souhlas `analytics_storage` a nastavte parametr `send_page_view` na `false`. Web načte kontejner po souhlasu a tuto událost vyšle, jakmile se kontejner načte a souhlas stále platí. V datovém streamu GA4 vypněte rozšířené měření, aby kliknutí, formuláře a historie prohlížeče nespouštěly další měření.
+2. Přidejte dva spouštěče typu **Vlastní událost** s přesnými názvy `brunch_page_view` a `purchase`. Pro každý vytvořte značku **Google Analytics: událost GA4** se stejným `G-…`. První značce nastavte název odesílané události `page_view`, druhé `purchase`. Pro obě vyžadujte souhlas `analytics_storage`.
+3. V obou značkách namapujte parametry `page_location`, `page_title` a `page_referrer` na stejnojmenné proměnné datové vrstvy. Pro `page_view` přidejte i `campaign_source`, `campaign_medium` a `campaign_name`. Web předává očištěné hodnoty a u nákupu používá veřejnou adresu obchodu. U značky `purchase` také zapněte **Odesílat data elektronického obchodu** a jako zdroj vyberte **Datová vrstva**. [Měření elektronického obchodu přes GTM](https://developers.google.com/analytics/devguides/collection/ga4/ecommerce?client_type=gtm)
+4. Po zapnutí ověřte v testovacím streamu GA4 jedno zobrazení při otevření produktu a jeden nákup při přijetí objednávky. Odmítnutí nebo odvolání souhlasu v **Nastavení cookies** zastaví další měření. [Ověření pomocí Tag Assistant](https://developers.google.com/tag-platform/security/guides/consent-debugging)
+
+U hotovosti a karty při převzetí vzniká `purchase` přijetím objednávky serverem. U online platby až po ověření skutečné produkční platby v objednávkovém procesu. Testovací, neúspěšné platby a platby čekající na kontrolu obsluhou se nepočítají. Měření probíhá v prohlížeči. Pokud zákazník po platbě zavře bránu a do obchodu se nevrátí, objednávka může v GA4 chybět.
+
+Událost obsahuje číslo objednávky v `transaction_id`, měnu `CZK`, objednané produkty, množství a jednotkové ceny. Hodnota `value` odpovídá mezisoučtu zboží v Kč podle přijaté objednávky, dopravu uvádí samostatné pole `shipping`. Objednávka obsahuje konečné ceny včetně případné DPH, samostatný rozpis DPH vzniká až při fakturaci. Zákaznické a platební údaje do události nevstupují.
 
 ## Místní spuštění
 
@@ -102,6 +115,15 @@ cargo test --locked --manifest-path server/Cargo.toml --lib
 cargo test --locked --manifest-path server/Cargo.toml --test api --test mail --test security --test media --test payments -- --ignored --test-threads=1
 cargo clippy --locked --manifest-path server/Cargo.toml --all-targets -- -D warnings
 ```
+
+Po sestavení obchodu spustí `node scripts/test-analytics-loading-browser.cjs` testy pomalého a zablokovaného GTM v Chromiu. Pro testy se skutečným backendem nastavte `TEST_BASE_URL` na samostatný místní obchod a `TEST_ADMIN_PASSWORD` na heslo jeho testovacího správce. Následující příkazy spusťte v uvedeném pořadí.
+
+```bash
+node scripts/test-analytics-browser.cjs
+node scripts/test-analytics-checkout-browser.cjs
+```
+
+Druhý test potřebuje dvě objednatelné položky, aktivní PSČ s placenou dopravou pro testovací košík a povolenou hotovost i kartu při převzetí. Vytvoří a následně stornuje zkušební objednávky. Oba testy zachycují požadavky na Google a po ověření vracejí původní ID měření.
 
 Databázové a SMTP integrační testy jsou označeny `ignored`, protože bez PostgreSQL nemají smysluplný výsledek. Skript výše je vždy výslovně spouští a při chybě nebo chybějící databázi skončí neúspěšně. SMTP test spouští skutečný místní testovací SMTP server a ověřuje i opakování po výpadku. Scénáře a rozsah jsou v `docs/test-plan.md`, výsledky místního ověření v `docs/local-verification.md`.
 

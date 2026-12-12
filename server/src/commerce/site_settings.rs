@@ -56,9 +56,9 @@ fn normalize_measurement_id(value: &str) -> ApiResult<String> {
     if id.is_empty() {
         return Ok(id);
     }
-    if !crate::analytics::valid_measurement_id(&id) {
+    if crate::analytics::GoogleTag::from_id(&id).is_none() {
         return Err(ApiError::bad_request(
-            "Zadejte měřicí ID Google Analytics ve formátu G-XXXXXXXXXX.",
+            "Zadejte ID měření GA4 ve formátu G-XXXXXXXXXX nebo ID kontejneru GTM ve formátu GTM-XXXXXXX.",
         ));
     }
     Ok(id)

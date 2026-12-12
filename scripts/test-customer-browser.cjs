@@ -58,7 +58,7 @@ const invoice = { number: 'FA-TEST-1', order_number: order.number, issue_date: '
       } else { status = 404; value = { error: `Unexpected ${method} ${path}` } }
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) })
     })
-    await context.route(`${base}/?checkout=1`, route => route.fulfill({ contentType: 'text/html', body: '<p>Checkout handoff</p>' }))
+    await context.route(`${base}/`, route => route.fulfill({ contentType: 'text/html', body: '<p>Checkout handoff</p>' }))
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(error.message))
     await page.goto(`${base}/customer/`)
@@ -76,7 +76,7 @@ const invoice = { number: 'FA-TEST-1', order_number: order.number, issue_date: '
     await page.getByRole('heading', { name: 'Kancelář', exact: true }).waitFor()
     assert.equal(addresses.length, 1)
     await page.getByRole('button', { name: 'Použít pro nákup', exact: true }).click()
-    await page.waitForURL(`${base}/?checkout=1`)
+    await page.waitForURL(`${base}/`)
     assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem('brunch-selected-address')).label), 'Kancelář', 'Checkout receives the selected address')
     await page.goto(`${base}/customer/`)
     await page.getByRole('button', { name: 'Odstranit', exact: true }).click()

@@ -70,7 +70,7 @@ async function main() {
   const input = () => page.getByLabel('Nahrát hlavní fotografii', { exact: true })
   const preview = () => page.locator('.hero-settings-preview img')
   const description = () => page.getByLabel('Popis hlavní fotografie', { exact: true })
-  const measurement = page.getByLabel('ID měření', { exact: true })
+  const measurement = page.getByLabel('ID měření GA4 nebo kontejneru GTM', { exact: true })
   const beginUpload = async () => {
     const started = new Promise(resolve => { uploadStarted = resolve })
     await input().setInputFiles(path.join(root, 'images/brunch-spread.webp'))
@@ -88,10 +88,10 @@ async function main() {
     assert.equal(await description().getAttribute('maxlength'), '500')
     assert.equal(await description().evaluate(node => node.readOnly), true)
     assert.equal(await measurement.inputValue(), '', 'Legacy responses default to analytics disabled')
-    for (const invalid of ['<script>', 'G-' + 'Z'.repeat(63), 'AW-12345']) {
+    for (const invalid of ['<script>', 'G-' + 'Z'.repeat(63), 'AW-12345', 'GTM-', 'GTM-123&x=abc']) {
       await measurement.fill(invalid)
       await page.getByRole('button', { name: 'Uložit a zveřejnit', exact: true }).click()
-      await page.getByRole('alert').getByText('Zadejte ID měření ve tvaru', { exact: false }).waitFor()
+      await page.getByRole('alert').getByText('Zadejte ID s předponou', { exact: false }).waitFor()
     }
     await measurement.fill('  g-shop123  ')
     await page.getByRole('button', { name: 'Uložit minimum banketního pečiva' }).click()
@@ -136,8 +136,8 @@ async function main() {
     assert.deepEqual(saves[0], { ...contacts, google_analytics_measurement_id: 'G-SHOP123', hero_image: customImage, hero_image_alt: 'Čerstvé pečivo a ovoce na stole', version: 1 })
     await page.reload()
     assert.equal(await measurement.inputValue(), 'G-SHOP123')
-    const changedId = 'G-' + 'B'.repeat(62)
-    await measurement.fill(changedId)
+    const changedId = 'GTM-' + 'B'.repeat(62)
+    await measurement.fill(changedId.toLowerCase())
 
     await page.getByRole('button', { name: 'Použít výchozí fotografii', exact: true }).click()
     assert.equal(await preview().getAttribute('src'), defaultImage)
