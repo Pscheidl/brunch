@@ -1,4 +1,4 @@
-import { clearAnalyticsCookies, consent, consentKey, expiryKey, lifetime, publicPage, safeCampaign, safeReferrer, validId } from './analytics/public-page.js'
+import { clearAnalyticsCookies, consent, consentKey, publicPage, safeCampaign, safeReferrer, validId } from './analytics/public-page.js'
 
 function run() {
   if (parent !== window) return
@@ -7,6 +7,11 @@ function run() {
   if (excluded) return
 
   const root = document.documentElement
+  root.setAttribute('data-cookie-settings-ready', '')
+  try {
+    localStorage.removeItem('brunch-analytics-consent')
+    localStorage.removeItem('brunch-analytics-consent-until')
+  } catch { /* Storage is disabled. */ }
   const tag = window.brunchAnalyticsTag
   const initialId = root.dataset.analyticsMeasurementId
   const campaign = {}
@@ -39,21 +44,29 @@ function run() {
     opener = null
   }
 
+  function forgetBasket() {
+    try {
+      localStorage.removeItem('brunch-remember-cart-until')
+      localStorage.removeItem('brunch-remembered-basket')
+    } catch { /* Storage is disabled. */ }
+  }
+
   function choose(choice) {
     // Fail closed when this browser cannot save or read back the choice.
     let saved = false
     try {
-      localStorage.setItem(expiryKey, String(Date.now() + lifetime * 1000))
       localStorage.setItem(consentKey, choice)
       saved = consent() === choice
     } catch {
       // Removal can still succeed when the storage quota prevents an update.
       try { localStorage.removeItem(consentKey) } catch { /* Storage is disabled. */ }
     }
-    refusedHere = choice !== 'granted' || !saved
-    if (refusedHere) stop()
+    refusedHere = !saved
+    if (choice === 'denied') forgetBasket()
+    window.dispatchEvent(new Event('brunch:cookie-consent'))
     if (!saved && choice === 'granted') {
-      banner.querySelector('[data-consent-status]').textContent = 'Prohlížeč neumožňuje uložit volbu. Měření zůstává vypnuté.'
+      stop()
+      banner.querySelector('[data-consent-status]').textContent = 'Prohlížeč neumožňuje uložit souhlas. Volitelné funkce zůstávají vypnuté.'
       return
     }
     closeBanner()
@@ -61,42 +74,40 @@ function run() {
   }
 
   function showBanner(button) {
-    if (!id || excluded) return
+    if (excluded) return
     if (button) opener = button
     if (!banner) {
       banner = document.createElement('section')
       banner.id = 'analytics-consent'
       banner.setAttribute('aria-labelledby', 'analytics-consent-title')
-      banner.innerHTML = `<h2 id="analytics-consent-title" tabindex="-1">Měření návštěvnosti</h2>
-        <p>Načítáme značku Google Analytics. Pokud měření povolíte, začneme zaznamenávat návštěvy stránek a uložíme analytické cookies až na jeden rok. Volbu můžete kdykoli změnit v zápatí.</p>
-        <a href="https://policies.google.com/technologies/partner-sites?hl=cs" target="_blank" rel="noopener noreferrer">Jak Google používá údaje</a>
-        <p data-consent-status role="status"></p><div class="analytics-actions"><button type="button" value="denied">Odmítnout</button><button type="button" value="granted">Povolit měření</button></div>`
+      banner.innerHTML = `<h2 id="analytics-consent-title" tabindex="-1">Souhlas s cookies</h2>
+        <p>S vaším souhlasem si zapamatujeme obsah košíku až na 7 dní. Pokud je na webu zapnuté měření Google Analytics, povolíte také jeho cookies.</p>
+        <p data-consent-status role="status"></p><div class="analytics-actions"><button type="button" value="granted">Povolit</button><button type="button" value="denied">Odmítnout</button></div>`
       banner.addEventListener('click', event => {
         const action = event.target.closest('button')
         if (action) choose(action.value)
       })
       document.body.append(banner)
     }
-    if (button) {
-      banner.querySelector('[data-consent-status]').textContent = consent() === 'granted' && !refusedHere
-        ? 'Měření je nyní povolené.' : 'Měření je nyní vypnuté.'
-      banner.querySelector('h2').focus()
-    }
+    if (button) banner.querySelector('h2').focus()
   }
 
   function sync() {
     const page = publicPage(location.href)
     if (!page) {
       excluded = true
-      root.removeAttribute('data-analytics-configured')
+      root.removeAttribute('data-cookie-settings-ready')
       closeBanner()
       stop()
       return
     }
-    if (excluded || !id) return
-    if (refusedHere || consent() !== 'granted') {
+    if (excluded) return
+    const choice = consent()
+    if (!choice && !refusedHere) showBanner()
+    if (choice && banner && !opener) closeBanner()
+    if (choice === 'denied') forgetBasket()
+    if (refusedHere || choice !== 'granted' || !id) {
       stop()
-      if (!refusedHere && !consent()) showBanner()
       return
     }
     if (!ready || id !== tag?.id || lastPage === page || document.querySelector('dialog[open]:not(.product-dialog)')) return
@@ -124,11 +135,7 @@ function run() {
   function configure(value) {
     if (excluded) return
     const next = validId(value) ? value : ''
-    if (next === id) {
-      if (!id) clearAnalyticsCookies()
-      return
-    }
-    if (id) stop()
+    if (id && id !== next) stop()
     id = next
     if (id && id !== (tag?.id ?? initialId)) {
       // The response's CSP and external script both belong to the previous setting.
@@ -136,9 +143,7 @@ function run() {
       location.reload()
       return
     }
-    root.toggleAttribute('data-analytics-configured', Boolean(id))
-    if (id) sync()
-    else closeBanner()
+    sync()
   }
 
   document.addEventListener('click', event => {
@@ -149,7 +154,7 @@ function run() {
   document.addEventListener('close', sync, true)
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync() })
   window.addEventListener('storage', event => {
-    if ([consentKey, expiryKey, null].includes(event.key)) {
+    if (event.key === consentKey || event.key === null) {
       refusedHere = false
       closeBanner()
       sync()

@@ -126,12 +126,13 @@ async function publicWithoutConsent(shop, path, options) {
   return response
 }
 
-async function quietPage(shop, path) {
+async function quietPage(shop, path, { firstVisit = false } = {}) {
   const before = shop.google.length
   const response = await visit(shop.page, path)
   assert(!(await tagsInHead(response, shop.page)).some(tag => tag.src.includes('googletagmanager.com')))
   assert.equal(shop.google.length, before, 'Unexpected analytics on ' + path)
-  assert(!await shop.page.locator('#analytics-consent').isVisible(), 'Unexpected consent banner on ' + path)
+  const consent = shop.page.getByRole('region', { name: 'Souhlas s cookies' })
+  assert.equal(await consent.isVisible(), firstVisit, 'Cookie banner visibility on ' + path)
 }
 
 async function main() {
@@ -146,8 +147,8 @@ async function main() {
     original = await admin.getByLabel('ID měření', { exact: true }).inputValue()
     if (original) await saveId(admin, '')
     const desktop = await fixture(browser, 1280)
-    await quietPage(desktop, '/')
-    assert.equal(await desktop.page.getByRole('button', { name: 'Nastavení cookies' }).count(), 0)
+    await quietPage(desktop, '/', { firstVisit: true })
+    assert(await desktop.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).isVisible())
     await saveId(admin, id)
     await admin.reload()
     assert.equal(await admin.getByLabel('ID měření', { exact: true }).inputValue(), id)
@@ -163,7 +164,7 @@ async function main() {
       await early.page.getByRole('button', { name: 'Odmítnout', exact: true }).click()
       assert.equal(early.google.length, 1)
       await early.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).click()
-      await pageView(early, () => early.page.getByRole('button', { name: 'Povolit měření', exact: true }).click(), '/')
+      await pageView(early, () => early.page.getByRole('button', { name: 'Povolit', exact: true }).click(), '/')
       await pageView(early, () => early.page.reload(), '/')
       assert.equal(await early.page.locator('#client-content').count(), 0)
       assert.deepEqual(early.unexpected, [])
@@ -172,8 +173,8 @@ async function main() {
     const shop = desktop.page
     const landing = '/?utm_source=newsletter&utm_medium=email&utm_campaign=prosinec&misc=' + marker
     await publicWithoutConsent(desktop, landing, { referer: base + '/customer/?invoice=' + marker })
-    await shop.getByRole('button', { name: 'Povolit měření', exact: true }).waitFor()
-    await pageView(desktop, () => shop.getByRole('button', { name: 'Povolit měření', exact: true }).click(), '/')
+    await shop.getByRole('button', { name: 'Povolit', exact: true }).waitFor()
+    await pageView(desktop, () => shop.getByRole('button', { name: 'Povolit', exact: true }).click(), '/')
     const landingView = desktop.views.at(-1)
     assert.equal(landingView.campaign_source, 'newsletter')
     assert.equal(landingView.campaign_medium, 'email')
@@ -227,6 +228,11 @@ async function main() {
     await pageView(desktop, () => shop.goto(base), '/')
 
     const mobile = await fixture(browser, 360)
+    await mobile.page.addInitScript(() => {
+      localStorage.setItem('brunch-analytics-consent', 'granted')
+      localStorage.setItem('brunch-analytics-consent-until', String(Date.now() + 86400000))
+      localStorage.setItem('brunch-remember-cart-until', String(Date.now() + 86400000))
+    })
     await publicWithoutConsent(mobile, '/')
     const reject = mobile.page.getByRole('button', { name: 'Odmítnout', exact: true })
     await reject.waitFor()
@@ -235,7 +241,7 @@ async function main() {
     await publicWithoutConsent(mobile, '/')
     assert(!await reject.isVisible(), 'A returning visitor who declined should keep that choice')
     await mobile.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).click()
-    await pageView(mobile, () => mobile.page.getByRole('button', { name: 'Povolit měření', exact: true }).click(), '/')
+    await pageView(mobile, () => mobile.page.getByRole('button', { name: 'Povolit', exact: true }).click(), '/')
     await mobile.page.getByRole('button', { name: 'Nastavení cookies', exact: true }).click()
     const beforeWithdrawal = mobile.google.length
     await mobile.context.addCookies([{ name: '_ga', value: 'legacy-fixture', url: base },

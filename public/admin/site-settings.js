@@ -76,7 +76,7 @@ async function siteSettingsPage() {
       field('Oblast rozvozu pro zákazníky', 'delivery_area_label', settings.delivery_area_label || '', { maxlength: 200, full: true, placeholder: 'Například Praha 1 až 5', hint: 'Krátký srozumitelný popis. Skutečnou dostupnost stále určují povolená PSČ v sekci Oblasti rozvozu.' })
     )),
   el('section', { class: 'site-settings-section' }, el('h2', {}, 'Google Analytics 4'), analytics,
-    el('p', { class: 'hint' }, 'Po uložení ID zadejte adresu obchodu do testu instalace značky v GA4. Pro ověření měření otevřete obchod a zvolte Povolit měření. Návštěvu pak najdete v GA4 v přehledu V reálném čase.')),
+    el('p', { class: 'hint' }, 'Po uložení ID zadejte adresu obchodu do testu instalace značky v GA4. Pro ověření měření otevřete obchod a v nastavení cookies zvolte Povolit. Návštěvu pak najdete v GA4 v přehledu V reálném čase.')),
   el('div', { class: 'actions' }, reset, submit))
 
   function updatePreview() {

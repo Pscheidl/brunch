@@ -15,14 +15,6 @@
 .checkout-dialog .checkout-reassurance { margin-block: 16px 4px; }
 .checkout-dialog .full-width { width: 100%; min-height: 49px; }
 
-.cart-memory { margin-top: 20px; padding: 14px 16px; border-radius: 12px; background: var(--soft); }
-.cart-memory-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
-.cart-memory h3 { font-size: 15px; font-weight: 600; line-height: 1.45; }
-.cart-memory p { margin: 6px 0 12px; color: var(--muted); font-size: 13px; line-height: 1.55; }
-.cart-memory-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.cart-memory-actions .button { min-height: 44px; padding: 8px; }
-.cart-memory .text-button { min-height: 44px; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
-.cart-memory h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .checkout-stepper { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 0 0 auto; gap: 16px; margin: 0 0 25px; padding: 0 0 22px; border-bottom: 1px solid var(--line); list-style: none; }
 .checkout-stepper li { position: relative; min-width: 0; }

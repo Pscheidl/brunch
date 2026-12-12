@@ -1,6 +1,4 @@
-export const consentKey = 'brunch-analytics-consent'
-export const expiryKey = 'brunch-analytics-consent-until'
-export const lifetime = 365 * 86400
+export const consentKey = 'brunch-cookie-consent-v1'
 
 export function validId(value) {
   return typeof value === 'string' && /^G-[A-Z0-9]{1,62}$/.test(value)
@@ -8,8 +6,6 @@ export function validId(value) {
 
 export function consent() {
   try {
-    const until = Number(localStorage.getItem(expiryKey))
-    if (!Number.isFinite(until) || until <= Date.now()) return null
     const choice = localStorage.getItem(consentKey)
     return ['granted', 'denied'].includes(choice) ? choice : null
   } catch { return null }
