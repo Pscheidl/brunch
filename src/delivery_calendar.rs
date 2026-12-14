@@ -42,14 +42,20 @@ pub fn earliest_date(options: &DeliveryOptions, now: Option<DateTime<Utc>>) -> O
         let cutoff = NaiveTime::parse_from_str(&options.order_cutoff_time, "%H:%M").ok()?;
         earliest = earliest.max(first_order_date(now, options.order_lead_days, cutoff)?);
     }
-    while !working_day(earliest) {
+    while !options.open_day(earliest) {
         earliest = earliest.checked_add_days(Days::new(1))?;
     }
     Some(earliest)
 }
 
-pub fn selectable_date(date: NaiveDate, earliest: Option<NaiveDate>) -> bool {
-    earliest.is_some_and(|first| date >= first) && working_day(date)
+impl DeliveryOptions {
+    fn open_day(&self, date: NaiveDate) -> bool {
+        working_day(date) && !self.blocked_dates.contains(&date)
+    }
+
+    pub fn selectable_date(&self, date: NaiveDate, earliest: Option<NaiveDate>) -> bool {
+        earliest.is_some_and(|first| date >= first) && self.open_day(date)
+    }
 }
 
 pub fn date_label(date: NaiveDate) -> String {
@@ -66,6 +72,7 @@ pub fn date_label(date: NaiveDate) -> String {
 pub fn DeliveryCalendar(
     day: RwSignal<String>,
     earliest: RwSignal<Option<NaiveDate>>,
+    options: RwSignal<DeliveryOptions>,
     pickup: Signal<bool>,
     on_select: Callback<NaiveDate>,
 ) -> impl IntoView {
@@ -117,7 +124,7 @@ pub fn DeliveryCalendar(
                     let padding = (0..offset).map(|_|view!{<span aria-hidden="true"></span>}).collect_view();
                     let days = (0..31).filter_map(|i|start.checked_add_days(Days::new(i)))
                         .take_while(move |d|d.month()==start.month()).map(move |date| {
-                            let selectable = selectable_date(date, minimum);
+                            let selectable = options.with(|options| options.selectable_date(date, minimum));
                             let value = date.to_string();
                             let selected = move ||day.with(|day| *day==value);
                             view! {
@@ -155,12 +162,28 @@ mod tests {
         let options = options("2026-11-23", 1, "20:00");
         let first = earliest_date(&options, now);
         assert_eq!(first, Some(date("2026-11-25")));
-        assert!(!selectable_date(date("2026-11-23"), first));
-        assert!(!selectable_date(date("2026-11-24"), first));
-        assert!(selectable_date(date("2026-11-25"), first));
-        assert!(!selectable_date(date("2026-11-28"), first));
+        assert!(!options.selectable_date(date("2026-11-23"), first));
+        assert!(!options.selectable_date(date("2026-11-24"), first));
+        assert!(options.selectable_date(date("2026-11-25"), first));
+        assert!(!options.selectable_date(date("2026-11-28"), first));
         let cutoff = Some("2026-11-24T19:00:00Z".parse().unwrap());
         assert_eq!(earliest_date(&options, cutoff), Some(date("2026-11-26")));
+    }
+
+    #[test]
+    fn closures_can_move_the_first_day_and_exclude_individual_later_dates() {
+        let mut options = options("2026-11-27", 1, "20:00");
+        options.blocked_dates = ["2026-11-27", "2026-11-30", "2026-12-10"]
+            .map(date)
+            .into_iter()
+            .collect();
+        let first = earliest_date(&options, None);
+        assert_eq!(first, Some(date("2026-12-01")));
+        assert!(options.selectable_date(date("2026-12-09"), first));
+        assert!(!options.selectable_date(date("2026-12-10"), first));
+        assert!(options.selectable_date(date("2026-12-11"), first));
+        options.blocked_dates.remove(&date("2026-11-30"));
+        assert_eq!(earliest_date(&options, None), Some(date("2026-11-30")));
     }
 
     #[test]
@@ -180,6 +203,6 @@ mod tests {
             Some(date("2026-12-28"))
         );
         assert_eq!(earliest_date(&DeliveryOptions::default(), None), None);
-        assert!(!selectable_date(date("2026-11-25"), None));
+        assert!(!DeliveryOptions::default().selectable_date(date("2026-11-25"), None));
     }
 }

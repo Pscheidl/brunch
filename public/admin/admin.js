@@ -796,7 +796,7 @@ async function settingsPage() {
   const actions = el('div', { class: 'actions payment-settings-actions' },
     button('Nastavení osobního odběru', () => pickupForm.elements.pickup_enabled.focus()),
     button('Obnovit', renderPage))
-  return [header('Doprava a nastavení', 'Rozvoz, osobní odběr, platby při převzetí a příjemci objednávek.', actions), form, pickupForm]
+  return [header('Doprava a nastavení', 'Rozvoz, osobní odběr, platby při převzetí a příjemci objednávek.', actions), blockedDatesPanel(), form, pickupForm]
 }
 async function customersPage() {
   const data = await api(`/api/admin/customers?page=${state.customerPage}`)

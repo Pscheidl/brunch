@@ -5,9 +5,7 @@ use crate::{
         Product, RequestedItem, Settings, Terms, User, UserResponse, money,
     },
     catalog_description::{self, Line},
-    delivery_calendar::{
-        DeliveryCalendar, current_instant, date_label, earliest_date, selectable_date,
-    },
+    delivery_calendar::{DeliveryCalendar, current_instant, date_label, earliest_date},
     icons::Icon,
     product_excerpt,
 };
@@ -547,11 +545,10 @@ impl Shop {
             .unwrap_or_else(|| "Vyberte požadovaný termín".into())
     }
     fn delivery_date_valid(self) -> bool {
-        self.day
-            .get()
-            .parse()
-            .ok()
-            .is_some_and(|date| selectable_date(date, self.earliest.get()))
+        self.day.get().parse().ok().is_some_and(|date| {
+            self.options
+                .with(|options| options.selectable_date(date, self.earliest.get()))
+        })
     }
     fn check_delivery_date(self) -> bool {
         if !self.ready.get_untracked() {
@@ -575,7 +572,7 @@ impl Shop {
         self.day
             .set(earliest.map(|d| d.to_string()).unwrap_or_default());
         if !previous.is_empty() {
-            self.notice.set("Původně zvolený den už není dostupný. Vybrali jsme nejbližší pracovní den. Zkontrolujte prosím termín převzetí.".into());
+            self.notice.set("Původně zvolený den už není dostupný. Vybrali jsme nejbližší dostupný den. Zkontrolujte prosím termín převzetí.".into());
             if self.step.get_untracked() == 2 {
                 self.go(1);
             }
@@ -1860,7 +1857,10 @@ fn PickupDetails(shop: Shop) -> impl IntoView {
 fn DeliveryFields(shop: Shop, prefix: &'static str) -> impl IntoView {
     let select = Callback::new(move |date: chrono::NaiveDate| {
         shop.check_delivery_date();
-        if selectable_date(date, shop.earliest.get_untracked()) {
+        if shop
+            .options
+            .with_untracked(|options| options.selectable_date(date, shop.earliest.get_untracked()))
+        {
             shop.day.set(date.to_string());
         }
     });
@@ -1877,7 +1877,7 @@ fn DeliveryFields(shop: Shop, prefix: &'static str) -> impl IntoView {
         })
     };
     view! {
-        <DeliveryCalendar day=shop.day earliest=shop.earliest pickup=Signal::derive(move ||shop.pickup.get()) on_select=select/>
+        <DeliveryCalendar day=shop.day earliest=shop.earliest options=shop.options pickup=Signal::derive(move ||shop.pickup.get()) on_select=select/>
         <label class="form-field checkout-time">{move ||if shop.pickup.get() {"Čas vyzvednutí"} else {"Čas doručení"}}<select required name=format!("{prefix}-time") prop:value=move ||shop.slot.get() on:change=move |ev|shop.slot.set(event_target_value(&ev))>{move ||shop.available_slots().into_iter().map(|slot|view! {<option value=slot.clone() selected=move ||shop.slot.get()==slot>{slot.clone()}</option>}).collect_view()}</select></label>
         <p class="field-hint">{deadline}"Vybraný termín potvrdíme po přijetí objednávky."</p>
     }

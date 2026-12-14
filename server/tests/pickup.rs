@@ -1,4 +1,8 @@
 //! Real PostgreSQL/HTTP verification of pickup settings, snapshots and checkout behavior.
+
+#[path = "pickup/blocked_dates.rs"]
+mod blocked_dates;
+
 use brunch_server::{AppState, Config, app, auth, commerce, migrate};
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};

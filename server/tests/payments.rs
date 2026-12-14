@@ -1946,6 +1946,87 @@ async fn expired_sessions_remain_unpaid_and_cancellation_restores_stock_exactly_
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn blocked_date_preserves_verified_and_late_online_payments_until_actual_refund() {
+    for paid_before_block in [true, false] {
+        let (provider, provider_task) = FakeTeya::start().await;
+        let app = TestApp::new(Some(provider.config())).await;
+        let admin = app.login_admin().await;
+        let guest = app.client();
+        let input = app.order_input(&guest, "card").await;
+        let order = app
+            .post(&guest, "/api/orders", &input, StatusCode::OK)
+            .await;
+        let id = order["id"].as_str().unwrap();
+        let path = format!("/api/admin/orders/{id}");
+        let date = &input["delivery_date"];
+        let range = json!({"start_date":date,"end_date":date});
+
+        provider.state.lock().unwrap().paid = paid_before_block;
+        app.run_due().await;
+        let blocked = app
+            .post(&admin, "/api/admin/blocked-dates", &range, StatusCode::OK)
+            .await;
+        let result = &blocked["days"][0]["cancelled_orders"][0];
+        assert_eq!(result["id"], id);
+        assert_eq!(result["refund_required"], paid_before_block);
+        let status = app.status(&guest, &order, &input).await;
+        assert_eq!(status["status"], "cancelled");
+        assert!(status["checkout_url"].is_null());
+        if !paid_before_block {
+            assert_eq!(status["payment_status"], "unpaid");
+            provider.state.lock().unwrap().paid = true;
+            let body = serde_json::to_vec(
+                &provider.webhook(provider.session()["transaction_id"].as_str().unwrap()),
+            )
+            .unwrap();
+            assert_eq!(
+                app.webhook(&body, Some(&signature(&body))).await,
+                StatusCode::NO_CONTENT
+            );
+            app.run_due().await;
+        } else {
+            assert_eq!(status["payment_status"], "paid");
+        }
+        let detail = app.get(&admin, &path).await;
+        assert_eq!(detail["status"], "cancelled");
+        assert_eq!(
+            detail["online_payment"]["receipt"]["amount_cents"],
+            order["total_cents"]
+        );
+        let list = app.get(&admin, "/api/admin/blocked-dates").await;
+        assert_eq!(
+            list["days"][0]["cancelled_orders"][0]["refund_required"],
+            true
+        );
+        let counts = app.payment_counts().await;
+        assert_eq!(
+            app.post(&admin, "/api/admin/blocked-dates", &range, StatusCode::OK)
+                .await,
+            list
+        );
+        assert_eq!(app.payment_counts().await, counts);
+        let refunded = app
+            .post(
+                &admin,
+                &format!("{path}/refund"),
+                &json!({"version":detail["version"]}),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(refunded["status"], "cancelled");
+        assert_eq!(refunded["payment_status"], "refunded");
+        let list = app.get(&admin, "/api/admin/blocked-dates").await;
+        assert_eq!(
+            list["days"][0]["cancelled_orders"][0]["refund_required"],
+            false
+        );
+        app.close().await;
+        provider_task.abort();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn late_success_after_cancellation_records_money_for_review_without_fulfilment() {
     let (provider, provider_task) = FakeTeya::start().await;
     let mut app = TestApp::new(Some(provider.config())).await;

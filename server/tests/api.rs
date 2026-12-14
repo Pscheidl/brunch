@@ -1297,7 +1297,7 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
         ("delivery_areas", " - 'delivery_slots'"),
         (
             "orders",
-            " - 'status' - 'version' - 'updated_at' - 'created_from_ip' - 'terms_version' - 'user_id' - 'fulfillment_method' - 'pickup_location'",
+            " - 'status' - 'version' - 'updated_at' - 'created_from_ip' - 'terms_version' - 'user_id' - 'fulfillment_method' - 'pickup_location' - 'cancelled_for_block'",
         ),
     ];
     let mut before = Vec::new();
@@ -1349,7 +1349,7 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
     }
     assert!(
         sqlx::query_scalar::<_, bool>(
-            "SELECT bool_and(fulfillment_method='delivery' AND pickup_location IS NULL) FROM orders"
+            "SELECT bool_and(fulfillment_method='delivery' AND pickup_location IS NULL AND cancelled_for_block IS NULL) FROM orders"
         )
         .fetch_one(&pool)
         .await
@@ -1549,7 +1549,7 @@ async fn order_account_migration_backfills_emails_and_preserves_existing_identit
         SELECT id,status,payment_status,user_id FROM orders;
     "#).execute(&pool).await.unwrap();
     let snapshot_sql = "SELECT jsonb_build_object(
-        'orders',(SELECT jsonb_agg(to_jsonb(o)-'user_id'-'fulfillment_method'-'pickup_location' ORDER BY id) FROM orders o),
+        'orders',(SELECT jsonb_agg(to_jsonb(o)-'user_id'-'fulfillment_method'-'pickup_location'-'cancelled_for_block' ORDER BY id) FROM orders o),
         'history',(SELECT jsonb_agg(to_jsonb(h) ORDER BY id) FROM order_history h),
         'existing_users',(SELECT jsonb_agg(to_jsonb(u) ORDER BY id) FROM users u WHERE email<>'new@example.test'),
         'sessions',(SELECT jsonb_agg(to_jsonb(s) ORDER BY token_hash) FROM sessions s))";

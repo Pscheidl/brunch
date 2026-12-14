@@ -613,8 +613,13 @@ async fn reconcile(
     {
         id.clone()
     } else {
-        // OAuth may itself take time. Recheck before creating a new payable session.
-        if Utc::now() >= attempt.expires_at {
+        // A date block or the payment deadline can close the order while OAuth is in flight.
+        let open: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM orders o JOIN payment_attempts p ON p.order_id=o.id
+             WHERE o.id=$1 AND o.status='awaiting_payment' AND p.lease_id=$2 AND p.expires_at>clock_timestamp())",
+        ).bind(attempt.order_id).bind(lease).fetch_one(&state.pool).await
+            .map_err(|_| "database_error")?;
+        if !open {
             review(state, attempt, lease, "order_deadline_passed")
                 .await
                 .map_err(|_| "database_error")?;

@@ -1,6 +1,6 @@
 //! API data and cart calculations. All amounts use integer Czech haléře.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Product {
@@ -204,6 +204,8 @@ pub struct Terms {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct DeliveryOptions {
     pub dates: Vec<DeliveryDate>,
+    #[serde(default)]
+    pub blocked_dates: BTreeSet<chrono::NaiveDate>,
     pub slots: Vec<String>,
     #[serde(default)]
     pub postal_slots: std::collections::BTreeMap<String, Vec<String>>,

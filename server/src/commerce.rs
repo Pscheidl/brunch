@@ -1,3 +1,4 @@
+mod blocked_dates;
 mod categories;
 mod customer;
 mod pickup;
@@ -39,6 +40,7 @@ const STATUSES: [&str; 7] = [
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(blocked_dates::routes())
         .merge(invoices::routes())
         .merge(customer::routes())
         .merge(pickup::routes())
@@ -776,16 +778,29 @@ async fn update_settings(
 }
 
 async fn delivery_options(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let (slots, postal_slots, lead_days, cutoff_time): (Vec<String>, Value, i32, String) =
-        sqlx::query_as(
-            "SELECT delivery_slots, COALESCE((SELECT jsonb_object_agg(postal_code,delivery_slots)
-         FROM delivery_areas WHERE active AND delivery_slots IS NOT NULL), '{}'::jsonb),
-         order_lead_days,order_cutoff_time
+    #[derive(FromRow)]
+    struct Options {
+        delivery_slots: Vec<String>,
+        postal_slots: Value,
+        order_lead_days: i32,
+        order_cutoff_time: String,
+        blocked_dates: Vec<NaiveDate>,
+    }
+
+    let now = Utc::now();
+    let today = now.with_timezone(&chrono_tz::Europe::Prague).date_naive();
+    let options: Options = sqlx::query_as(
+        "SELECT delivery_slots, order_lead_days, order_cutoff_time,
+                COALESCE((SELECT jsonb_object_agg(postal_code,delivery_slots) FROM delivery_areas
+                          WHERE active AND delivery_slots IS NOT NULL), '{}'::jsonb) AS postal_slots,
+                ARRAY(SELECT date FROM blocked_order_dates WHERE date >= $1 ORDER BY date) AS blocked_dates
          FROM shop_settings WHERE id=1",
-        )
-        .fetch_one(&state.pool)
-        .await?;
-    let first = OrderWindow::parse(lead_days, &cutoff_time)?.earliest(Utc::now());
+    )
+    .bind(today)
+    .fetch_one(&state.pool)
+    .await?;
+    let first =
+        OrderWindow::parse(options.order_lead_days, &options.order_cutoff_time)?.earliest(now);
     let labels = [
         "Pondělí",
         "Úterý",
@@ -798,7 +813,7 @@ async fn delivery_options(State(state): State<AppState>) -> ApiResult<Json<Value
     let dates: Vec<_> = first
         .into_iter()
         .flat_map(|date| date.iter_days())
-        .filter(|date| working_day(*date))
+        .filter(|date| working_day(*date) && options.blocked_dates.binary_search(date).is_err())
         .take(3)
         .map(|date| {
             let weekday = labels[date.weekday().num_days_from_monday() as usize];
@@ -810,10 +825,11 @@ async fn delivery_options(State(state): State<AppState>) -> ApiResult<Json<Value
         .collect();
     Ok(Json(json!({
         "dates": dates,
-        "slots": slots,
-        "postal_slots": postal_slots,
-        "order_lead_days": lead_days,
-        "order_cutoff_time": cutoff_time
+        "slots": options.delivery_slots,
+        "postal_slots": options.postal_slots,
+        "blocked_dates": options.blocked_dates,
+        "order_lead_days": options.order_lead_days,
+        "order_cutoff_time": options.order_cutoff_time
     })))
 }
 
@@ -1227,6 +1243,17 @@ async fn create_order(
         .fetch_one(&mut *tx)
         .await?;
     let order_window = settings.order_window()?;
+    // The settings lock orders checkout against both blocking and reopening a date.
+    let blocked: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM blocked_order_dates WHERE date=$1)")
+            .bind(input.delivery_date)
+            .fetch_one(&mut *tx)
+            .await?;
+    if blocked {
+        return Err(ApiError::conflict(
+            "Zvolený den už nepřijímá objednávky. Vyberte prosím jiný termín.",
+        ));
+    }
     if (input.payment_method == "card_on_delivery"
         && settings.card_on_delivery_enabled != Some(true))
         || (input.payment_method == "cash_on_delivery"
@@ -2029,9 +2056,7 @@ async fn bulk_order_status(
         ));
     }
     if input.status == "cancelled" {
-        // Reserve all affected stock rows in checkout's product order before restoring any stock.
-        sqlx::query("SELECT id FROM products WHERE id IN (SELECT product_id FROM order_items WHERE order_id=ANY($1) AND tracked_stock) ORDER BY id FOR UPDATE")
-            .bind(&ids).fetch_all(&mut *tx).await?;
+        lock_stock_for_restoration(&mut tx, &ids).await?;
     }
     for order in &orders {
         let collecting = input.status == "delivered"
@@ -2057,13 +2082,19 @@ async fn bulk_order_status(
     Ok(Json(json!({ "updated": orders.len() })))
 }
 
+// Reserve all affected stock rows in checkout order before restoring a set of orders.
+async fn lock_stock_for_restoration(conn: &mut PgConnection, ids: &[Uuid]) -> ApiResult<()> {
+    sqlx::query("SELECT id FROM products WHERE id IN (SELECT product_id FROM order_items WHERE order_id=ANY($1) AND tracked_stock) ORDER BY id FOR UPDATE")
+        .bind(ids).fetch_all(conn).await?;
+    Ok(())
+}
+
 async fn apply_order_update(
     conn: &mut PgConnection,
     admin_id: Uuid,
     old: &Order,
     input: &OrderUpdate,
 ) -> ApiResult<()> {
-    let id = old.id;
     if old.version != input.version {
         return Err(ApiError::conflict(
             "Objednávka se mezitím změnila. Načtěte aktuální údaje.",
@@ -2073,19 +2104,31 @@ async fn apply_order_update(
     if old.status == input.status && old.payment_status == input.payment_status {
         return Ok(());
     }
+    if input.status == "cancelled"
+        && old.payment_method == "card"
+        && old.payment_status != "refunded"
+        && !crate::payments::can_cancel(conn, old.id).await?
+    {
+        return Err(ApiError::conflict(
+            "Online platba ještě může být dokončena. Objednávku lze zrušit až po ověřeném ukončení platby.",
+        ));
+    }
+    persist_order_update(conn, admin_id, old, input, None).await
+}
+
+async fn persist_order_update(
+    conn: &mut PgConnection,
+    admin_id: Uuid,
+    old: &Order,
+    input: &OrderUpdate,
+    blocked_date_id: Option<i64>,
+) -> ApiResult<()> {
+    let id = old.id;
     if input.status == "cancelled" {
-        if old.payment_method == "card"
-            && old.payment_status != "refunded"
-            && !crate::payments::can_cancel(conn, id).await?
-        {
-            return Err(ApiError::conflict(
-                "Online platba ještě může být dokončena. Objednávku lze zrušit až po ověřeném ukončení platby.",
-            ));
-        }
         restore_order_stock(conn, id).await?;
     }
-    sqlx::query("UPDATE orders SET status=$2,payment_status=$3,version=version+1,updated_at=now(),stock_restored=($2='cancelled') WHERE id=$1")
-        .bind(id).bind(&input.status).bind(&input.payment_status).execute(&mut *conn).await?;
+    sqlx::query("UPDATE orders SET status=$2,payment_status=$3,version=version+1,updated_at=now(),stock_restored=($2='cancelled'),cancelled_for_block=$4 WHERE id=$1")
+        .bind(id).bind(&input.status).bind(&input.payment_status).bind(blocked_date_id).execute(&mut *conn).await?;
     sqlx::query(
         "INSERT INTO order_history(order_id,status,payment_status,changed_by) VALUES ($1,$2,$3,$4)",
     )
@@ -2104,6 +2147,14 @@ async fn apply_order_update(
         };
         let payment_note = if input.payment_status == "refunded" {
             "Platba byla vrácena v plné výši."
+        } else if blocked_date_id.is_some() && input.payment_status == "paid" {
+            mail::enqueue_order_notification(
+                conn,
+                &format!("Vrácení platby za zrušenou objednávku {}", old.number),
+                &format!("Kvůli zablokování termínu {} byla zrušena zaplacená objednávka {}. Vraťte zákazníkovi {} a vrácení potvrďte v detailu objednávky.",
+                    old.delivery_date, old.number, money(old.total_cents)),
+            ).await?;
+            "Vaši platbu evidujeme. Vrácení částky vyřídí obsluha."
         } else if input.payment_status == "paid" {
             "Platba byla přijata."
         } else if input.status == "cancelled" {
@@ -2119,8 +2170,13 @@ async fn apply_order_update(
             "Požadované doručení"
         };
         let location = pickup_details(old);
+        let reason = if blocked_date_id.is_some() {
+            "Obchod uzavřel vybraný termín.\n"
+        } else {
+            ""
+        };
         mail::enqueue(conn, &old.email, &format!("Objednávka {}: {}", old.number, label),
-            &format!("Vaše objednávka {} má nový stav: {}.\n{}\n{method_label}: {} {}\nCelková částka: {}{location}\n\nDěkujeme.",old.number,label,payment_note,old.delivery_date,old.delivery_slot,money(old.total_cents))).await?;
+            &format!("Vaše objednávka {} má nový stav: {}.\n{reason}{}\n{method_label}: {} {}\nCelková částka: {}{location}\n\nDěkujeme.",old.number,label,payment_note,old.delivery_date,old.delivery_slot,money(old.total_cents))).await?;
     }
     Ok(())
 }
