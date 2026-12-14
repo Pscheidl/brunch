@@ -1460,7 +1460,7 @@ fn Home() -> impl IntoView {
                     <span class="hero-closing-sentence">"Ke kynutí využíváme pouze to, co naše babičky a dědečci… čas."</span>
                 </p>
                 <p>"Poctivý základ svačin, doplněný čerstvými surovinami."</p>
-                <a class="button primary hero-cta" href="#nabidka">"Vybrat svačiny"</a></div><div class="hero-visual"><HeroPhoto shop/><span class="photo-index">"01 / DOBRÉ RÁNO"</span></div></section>
+                <a class="button primary hero-cta" href="#nabidka">"Vybrat produkty"</a></div><div class="hero-visual"><HeroPhoto shop/><span class="photo-index">"01 / DOBRÉ RÁNO"</span></div></section>
             <div class="page-width"><DeliveryPanel shop/></div>
             <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><h2 id="catalog-title">"Na co máte chuť?"</h2></div>
                 <div class="catalog-team"><span>"Objednáváte s kolegy?"</span><a href="/team/">"Společný košík"<Icon/></a></div>
