@@ -11,6 +11,7 @@ pub fn Icon(#[prop(default = "arrow")] name: &'static str) -> impl IntoView {
             "M2 5h12v12H2V5Zm12 5h4l4 4v3h-8M8 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm12 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"
         }
         "check" => "m5 12 4 4L19 6",
+        "zoom" => "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
         "plus" => "M12 5v14M5 12h14",
         "minus" => "M5 12h14",
         "close" => "m6 6 12 12M6 18 18 6",

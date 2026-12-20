@@ -14,7 +14,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod cart_storage;
+mod gallery;
 mod purchase;
+
+use gallery::{PhotoViewer, Surface, gallery};
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -116,6 +119,9 @@ struct Shop {
     product_dialog: NodeRef<html::Dialog>,
     account_dialog: NodeRef<html::Dialog>,
     selected_product: RwSignal<i64>,
+    photos: RwSignal<BTreeMap<i64, usize>>,
+    photo_viewer: NodeRef<html::Dialog>,
+    zoom_product: RwSignal<i64>,
     variants: RwSignal<BTreeMap<i64, String>>,
     team_order_id: RwSignal<Option<String>>,
     team_revision: RwSignal<Option<i64>>,
@@ -461,40 +467,39 @@ impl Shop {
         }
     }
     fn add(self, id: i64) {
-        if self
-            .products
-            .get_untracked()
-            .iter()
-            .find(|p| p.id == id)
-            .is_some_and(|p| {
-                !p.variants.is_empty()
-                    && !self
-                        .variants
-                        .get_untracked()
-                        .get(&id)
-                        .is_some_and(|v| p.variants.contains(v))
-            })
-        {
-            self.open_product(id);
-            self.notice.set("Nejprve vyberte variantu svačiny.".into());
-            return;
-        }
+        let current = self
+            .cart
+            .with_untracked(|cart| cart.get(&id).copied().unwrap_or(0));
+        self.add_to_cart(id, current.saturating_add(1));
+    }
+    fn add_to_cart(self, id: i64, requested: u32) {
         if self.submitting.get_untracked() {
             return;
         }
-        if let Some(p) = self.products.get_untracked().iter().find(|p| p.id == id) {
-            let current = self
-                .cart
-                .with_untracked(|cart| cart.get(&id).copied().unwrap_or(0));
-            if let Some(count) = p.orderable_quantity(current.saturating_add(1)) {
-                self.cart.update(|cart| {
-                    cart.insert(id, count);
-                });
-                self.announcement
-                    .set(format!("{} v košíku: {} ks.", p.name, count));
-                self.confirmation.set(None);
-                self.step.set(0);
-            }
+        let Some(product) = self
+            .products
+            .with_untracked(|items| items.iter().find(|p| p.id == id).cloned())
+        else {
+            return;
+        };
+        if !product.variants.is_empty()
+            && !self.variants.with_untracked(|variants| {
+                variants
+                    .get(&id)
+                    .is_some_and(|choice| product.variants.contains(choice))
+            })
+        {
+            self.open_product(id);
+            return;
+        }
+        if let Some(count) = product.orderable_quantity(requested) {
+            self.cart.update(|cart| {
+                cart.insert(id, count);
+            });
+            self.announcement
+                .set(format!("{} v košíku: {} ks.", product.name, count));
+            self.confirmation.set(None);
+            self.step.set(0);
         }
     }
     fn remove(self, id: i64) {
@@ -507,15 +512,10 @@ impl Shop {
                 .find(|p| p.id == id)
                 .map_or(1, Product::minimum)
         });
-        self.cart.update(|cart| {
-            if let Some(n) = cart.get_mut(&id) {
-                if *n <= minimum {
-                    cart.remove(&id);
-                } else {
-                    *n -= 1;
-                }
-            }
-        });
+        let current = self
+            .cart
+            .with_untracked(|cart| cart.get(&id).copied().unwrap_or(0));
+        self.set_quantity(id, if current <= minimum { 0 } else { current - 1 });
     }
     fn go(self, step: u8) {
         self.step.set(step);
@@ -1187,6 +1187,9 @@ fn Home() -> impl IntoView {
         product_dialog: NodeRef::new(),
         account_dialog: NodeRef::new(),
         selected_product: RwSignal::new(0),
+        photos: RwSignal::new(BTreeMap::new()),
+        photo_viewer: NodeRef::new(),
+        zoom_product: RwSignal::new(0),
         variants: RwSignal::new(BTreeMap::new()),
         team_order_id: RwSignal::new(None),
         team_revision: RwSignal::new(None),
@@ -1411,6 +1414,7 @@ fn Home() -> impl IntoView {
     {
         let listener =
             leptos::leptos_dom::helpers::window_event_listener_untyped("popstate", move |_| {
+                close_dialog(shop.photo_viewer);
                 if let Some(id) = product_from_url() {
                     shop.selected_product.set(id);
                     shop.products.with(|products| {
@@ -1480,7 +1484,7 @@ fn Home() -> impl IntoView {
         <footer class="site-footer page-width"><Brand class="brand footer-brand"/><p>"Dobrá pauza začíná tady."</p><button class="text-button" on:click=move |_|shop.open_account()>"Můj účet a objednávky"</button><a class="terms-link" href="/obchodni-podminky/">"Obchodní podmínky"</a><button type="button" data-analytics-settings="">"Nastavení cookies"</button><a class="admin-link" href="/admin/">"Administrace"</a><span>"2026"</span></footer>
         <div class="mobile-cart" class:has-items={move ||catalog::quantity(&shop.cart.get())>0}><button class="button primary" on:click=move |_|shop.open_cart()><span><Icon name="bag"/>"Zobrazit košík"<span class="cart-count">{move ||catalog::quantity(&shop.cart.get())}</span></span><strong>{move ||if shop.ready.get() {money(shop.total())} else {"Načítáme…".into()}}<Icon/></strong></button></div>
         <div class="sr-only" aria-live="polite" aria-atomic="true">{move ||shop.announcement.get()}</div>
-        <DeliveryDialog shop/><ProductDialog shop/><CartDialog shop/><AccountDialog shop/>
+        <DeliveryDialog shop/><ProductDialog shop/><PhotoViewer shop/><CartDialog shop/><AccountDialog shop/>
     }
 }
 
@@ -1500,40 +1504,6 @@ fn product_image(product: &Product) -> impl IntoView + use<> {
         _ => "product-placeholder",
     };
     leptos::either::Either::Right(view! { <span class=class aria-hidden="true"></span> })
-}
-
-fn product_gallery(product: &Product) -> impl IntoView + use<> {
-    let photos: Vec<_> = product.photo_paths().map(str::to_owned).collect();
-    let count = photos.len();
-    if count < 2 {
-        return leptos::either::Either::Left(view! {
-            <div class="detail-photo photo-frame" role="img" aria-label=product.name.clone()>
-                {product_image(product)}
-            </div>
-        });
-    }
-
-    let selected = RwSignal::new(0usize);
-    let name = product.name.clone();
-    let thumbnails = photos.iter().enumerate().map(|(index, path)| {
-        view! {
-            <button type="button" aria-label=format!("Zobrazit fotografii {} z {count}", index + 1)
-                aria-pressed=move || (selected.get() == index).to_string()
-                on:click=move |_| selected.set(index)>
-                <img src=path.clone() width="56" height="56" alt="" loading="lazy" decoding="async"/>
-            </button>
-        }
-    }).collect_view();
-    leptos::either::Either::Right(view! {
-        <div class="detail-photo photo-frame">
-            <img class="catalog-photo" src=move || photos[selected.get()].clone()
-                alt=move || format!("{name}, fotografie {} z {count}", selected.get() + 1)
-                decoding="async"/>
-        </div>
-        <div class="product-gallery-thumbnails" role="group" aria-label="Fotografie produktu">
-            {thumbnails}
-        </div>
-    })
 }
 
 #[component]
@@ -1566,29 +1536,99 @@ fn HeroPhoto(shop: Shop) -> impl IntoView {
     }
 }
 
+// Some banquet items only have a category label as their description.
+// In that case the shop's filling line is more informative on a card.
+fn product_intro(product: &Product) -> &str {
+    let description = product.description.trim();
+    if !description.is_empty()
+        && !description
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case("Banketní pečivo")
+    {
+        return description;
+    }
+    product
+        .ingredients
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            line.strip_prefix("Náplň:")
+                .is_some_and(|text| !text.trim().is_empty())
+        })
+        .unwrap_or(description)
+}
+
+fn product_unit(product: &Product) -> &'static str {
+    // The catalog has no unit field. Only use "box" when explicitly named as such.
+    if product
+        .name
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("box"))
+    {
+        " / box"
+    } else {
+        " / ks"
+    }
+}
+
+fn display_weight(weight: &str) -> String {
+    let value = weight.trim();
+    for suffix in ["kg", "mg", "g", "ml", "cl", "l"] {
+        if let Some(amount) = value.strip_suffix(suffix)
+            && amount.trim_end().ends_with(|ch: char| ch.is_ascii_digit())
+        {
+            return format!("{}\u{a0}{suffix}", amount.trim_end());
+        }
+    }
+    value.to_owned()
+}
+
+fn display_price(cents: i64) -> String {
+    let mut label = money(cents);
+    let mut index = label.find([',', ' ']).unwrap_or(0);
+    while index > 3 {
+        index -= 3;
+        label.insert(index, '\u{a0}');
+    }
+    label
+}
+
 #[component]
 fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
     let id = product.id;
-    let image = product_image(&product);
-    let excerpt = product_excerpt::excerpt(&product.description);
-    let excerpt_is_banquet_label = excerpt
-        .trim_end_matches('.')
-        .eq_ignore_ascii_case("Banketní pečivo");
+    let image = gallery(&product, shop, Surface::Card);
+    let excerpt = product_excerpt::excerpt(product_intro(&product));
+    let minimum = product.minimum();
+    let minimum_total = display_price(product.total_price_cents(minimum));
+    let unit = product_unit(&product);
+    let open = move |event: leptos::ev::MouseEvent| {
+        if ordinary_link_click(&event) {
+            event.prevent_default();
+            shop.open_product(id);
+        }
+    };
     view! {
         <article class="product-card" class:in-cart={move ||shop.count(id)>0}>
-            <a class="product-photo photo-frame" href=format!("/?product={id}") aria-label=format!("Podrobnosti: {}",product.name) on:click=move |event: leptos::ev::MouseEvent|{
-                if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}
-            }>{image}{(!product.tag.trim().is_empty()).then(||view!{<span class="product-tag">{product.tag}</span>})}</a>
+            {image}
             <div class="product-info">
-                <h3><a id=format!("product-link-{id}") href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event) {event.prevent_default();shop.open_product(id);}}>{product.name}</a></h3>
-                {(!excerpt.is_empty()).then(||view!{<p class="product-excerpt">{excerpt}</p>})}
-                <div class="product-meta"><span>{product.weight}</span>{(product.banquet && !excerpt_is_banquet_label).then(||view!{<span class="product-banquet">"Banketní pečivo"</span>})}{(product.minimum_quantity>1).then(|| view! {<span class="product-minimum">{format!("Min. {} ks",product.minimum_quantity)}</span>})}</div>
-                <div class="product-bottom"><span class="product-price">{money(product.price_cents)}<small class="product-unit">" / ks"</small>{(product.minimum_quantity>1).then(||view!{<small class="product-minimum-total">{format!("{} ks · {}",product.minimum_quantity,money(product.price_cents.saturating_mul(i64::from(product.minimum_quantity))))}</small>})}</span><QuantityControl id shop/></div>
-                <a class="product-detail-link" href=format!("/?product={id}") on:click=move |event: leptos::ev::MouseEvent|{if ordinary_link_click(&event){event.prevent_default();shop.open_product(id);}}>"Detail a alergeny"</a>
+                <div class="product-heading">
+                    <h3><a id=format!("product-link-{id}") href=format!("/?product={id}") on:click=open>{product.name}</a></h3>
+                    {(!product.weight.trim().is_empty()).then(|| view! {<span class="product-weight">{display_weight(&product.weight)}</span>})}
+                </div>
+                <p class="product-excerpt">{excerpt}</p>
+                <div class="product-bottom">
+                    <span class="product-price">{display_price(product.price_cents)}<small class="product-unit">{unit}</small></span>
+                    <QuantityControl id shop/>
+                </div>
+                <div class="product-foot">
+                    {(minimum > 1).then(|| view! {<span class="product-minimum">{format!("Min. {minimum} ks · {minimum_total}")}</span>})}
+                    <a class="product-detail-link" href=format!("/?product={id}") on:click=open>"Detail a alergeny"<Icon/></a>
+                </div>
             </div>
         </article>
     }
 }
+
 #[component]
 fn CatalogDescription(text: String) -> impl IntoView {
     let content = catalog_description::lines(&text)
@@ -1708,7 +1748,13 @@ fn QuantityControl(id: i64, shop: Shop) -> impl IntoView {
         }
     };
     view! {
-        <Show when={move ||shop.count(id)>0} fallback=move ||view! {<button class="add-button" disabled=move ||{let (min,max)=bounds(); max<min || shop.submitting.get()} aria-label=add_description on:click=move |_|shop.add(id)>{add_label}<Icon name="plus"/></button>}>
+        <Show when={move ||shop.count(id)>0} fallback=move ||view! {<button class="add-button" disabled=move ||{let (min,max)=bounds(); max<min || shop.submitting.get()} aria-label=add_description on:click=move |_|shop.add(id)>
+                {move ||match add_label().as_str() {
+                    "Vybrat variantu" => view! { "Vybrat"<Icon/> }.into_any(),
+                    "Vyprodáno" => "Vyprodáno".into_any(),
+                    label => view! { <Icon name="plus"/>{label.to_owned()} }.into_any(),
+                }}
+            </button>}>
             <div class="quantity-control" role="group" aria-label=move ||format!("Počet: {}",name())><button disabled=move ||shop.submitting.get() aria-label=remove_description on:click=move |_|shop.remove(id)><Icon name="minus"/></button><input type="number" inputmode="numeric" min=move ||bounds().0 max=move ||bounds().1 aria-label=move ||format!("Počet kusů: {}",name()) prop:value=move ||shop.count(id).to_string() disabled=move ||shop.submitting.get() on:change=move |ev|{if let Ok(n)=event_target_value(&ev).parse::<u32>() {shop.set_quantity(id,n);}else{event_target::<web_sys::HtmlInputElement>(&ev).set_value(&shop.count(id).to_string());shop.notice.set("Zadejte platný počet kusů.".into());}}/><button disabled={move ||shop.count(id)>=bounds().1 ||shop.submitting.get()} aria-label=move ||format!("Přidat jeden kus: {}",name()) on:click=move |_|shop.add(id)><Icon name="plus"/></button></div>
         </Show>
     }
@@ -1737,36 +1783,121 @@ fn restore_product_focus(id: i64) {
     let _ = id;
 }
 
+fn detail_purchase(product: &Product, shop: Shop) -> impl IntoView + use<> {
+    let id = product.id;
+    let (min, max) = (product.minimum(), product.maximum());
+    let in_cart = shop
+        .cart
+        .with_untracked(|cart| cart.get(&id).copied().unwrap_or(0));
+    let quantity = RwSignal::new(product.orderable_quantity(in_cart).unwrap_or(min));
+    let variant = RwSignal::new(shop.variants.with_untracked(|values| {
+        values
+            .get(&id)
+            .filter(|v| product.variants.contains(v))
+            .cloned()
+            .unwrap_or_default()
+    }));
+    let needs_choice = !product.variants.is_empty();
+    let unavailable = move || max < min || shop.submitting.get();
+    let disabled = move || unavailable() || (needs_choice && variant.with(String::is_empty));
+    let price = product.price_cents;
+    let confirm = move |_| {
+        if disabled() {
+            return;
+        }
+        if needs_choice {
+            shop.variants.update(|v| {
+                v.insert(id, variant.get_untracked());
+            });
+        }
+        shop.add_to_cart(id, quantity.get_untracked());
+        close_dialog(shop.product_dialog);
+    };
+    view! {
+        <div class="detail-purchase">
+            <div class="detail-price">
+                <strong class="product-price">{display_price(price)}<small class="product-unit">{product_unit(product)}</small></strong>
+                {(min > 1).then(||view!{<span class="detail-minimum">{format!("Minimální odběr {min} ks")}</span>})}
+            </div>
+            <VariantSelector id shop draft=variant/>
+            <div class="product-bottom">
+                {(max >= min).then(|| view! {
+                    <div class="quantity-control" role="group" aria-label="Množství">
+                        <button type="button" aria-label="Snížit množství" disabled={move || unavailable() || quantity.get() <= min}
+                            on:click=move |_| quantity.update(|n| *n=n.saturating_sub(1).max(min))><Icon name="minus"/></button>
+                        <input type="number" inputmode="numeric" min=min max=max aria-label=format!("Počet kusů: {}",product.name)
+                            prop:value=move ||quantity.get().to_string() disabled=unavailable
+                            on:input=move |event| {
+                                if let Ok(n) = event_target_value(&event).parse::<u32>()
+                                    && (min..=max).contains(&n) {
+                                    quantity.set(n);
+                                }
+                            }
+                            on:change=move |event| {
+                                let input = event_target::<web_sys::HtmlInputElement>(&event);
+                                let n = input.value().parse::<u32>().unwrap_or(quantity.get_untracked()).clamp(min, max);
+                                input.set_value(&n.to_string());
+                                quantity.set(n);
+                            }/>
+                        <button type="button" aria-label="Zvýšit množství" disabled={move || unavailable() || quantity.get() >= max}
+                            on:click=move |_| quantity.update(|n| *n=n.saturating_add(1).min(max))><Icon name="plus"/></button>
+                    </div>
+                })}
+                <button class="add-button" type="button" disabled=disabled on:click=confirm>
+                    {(max >= min).then(|| view! {<Icon name="bag"/>})}
+                    {if max < min {"Vyprodáno"} else if in_cart > 0 {"Upravit v košíku"} else {"Do košíku"}}
+                    {(max >= min).then(|| view! {<span aria-live="polite"><span aria-hidden="true" class="price-separator">" · "</span>{move ||display_price(price.saturating_mul(i64::from(quantity.get())))}</span>})}
+                </button>
+            </div>
+        </div>
+    }
+}
+
 #[component]
 fn ProductDialog(shop: Shop) -> impl IntoView {
     view! {
-        <dialog node_ref=shop.product_dialog class="product-dialog" aria-labelledby="product-title" on:close=move |_|{
-            // A queued close event from Back must not overwrite a later Forward navigation.
-            if !shop.product_dialog.get().is_some_and(|dialog| dialog.open()) {
-                set_product_url(None,false);
-                update_product_metadata(None);
-                restore_product_focus(shop.selected_product.get_untracked());
-            }
-        }>
+        <dialog node_ref=shop.product_dialog class="product-dialog" aria-labelledby="product-title"
+            on:keydown=move |event| gallery::navigate(shop, shop.selected_product.get_untracked(), event)
+            on:close=move |_|{
+                // A queued close event from Back must not overwrite a later Forward navigation.
+                if !shop.product_dialog.get().is_some_and(|dialog| dialog.open()) {
+                    set_product_url(None,false);
+                    update_product_metadata(None);
+                    restore_product_focus(shop.selected_product.get_untracked());
+                    shop.selected_product.set(0);
+                }
+            }>
             <button class="icon-button floating-close" aria-label="Zavřít detail svačiny" on:click=move |_|close_dialog(shop.product_dialog)><Icon name="close"/></button>
             {move ||shop.products.get().into_iter().find(|p|p.id==shop.selected_product.get()).map(|p|{
-                let summary=catalog_description::summary(&p.description);
-                let long_description=summary!=p.description.trim();
+                let purchase = detail_purchase(&p, shop);
+                let intro = product_intro(&p);
+                let summary = catalog_description::summary(intro);
+                let long_description = intro == p.description.trim() && summary != intro;
                 view! {
                     <div class="product-detail-layout">
-                        <div class="detail-visual">{product_gallery(&p)}<p class="detail-provenance">"Z pekárny Mysterium Gaudi"</p></div>
+                        <div class="detail-visual">{gallery(&p, shop, Surface::Detail)}</div>
                         <div class="detail-content">
-                            <div class="product-meta">{(!p.category.is_empty()).then(||view!{<span>{p.category}</span>})}<span>{p.weight}</span>{(!p.tag.trim().is_empty()).then(||view!{<span>{p.tag}</span>})}</div>
+                            <div class="product-meta">
+                                {(!p.category.is_empty()).then(||view!{<span>{p.category}</span>})}
+                                {(!p.weight.trim().is_empty()).then(|| view!{<span>{display_weight(&p.weight)}</span>})}
+                                {(!p.tag.trim().is_empty()).then(||view!{<span>{p.tag}</span>})}
+                            </div>
                             <h2 id="product-title">{p.name}</h2>
-                            {if long_description {
-                                view!{<details class="detail-description" open><summary>"Více o produktu"</summary><CatalogDescription text=p.description/></details>}.into_any()
-                            } else {
-                                view!{<p class="detail-summary">{summary}</p>}.into_any()
-                            }}
-                            <div class="detail-purchase"><VariantSelector id=p.id shop/><div class="product-bottom"><div><strong class="product-price">{money(p.price_cents)}<small class="product-unit">" / ks"</small></strong>{(p.minimum_quantity>1).then(||view!{<p class="detail-minimum">{format!("Minimální odběr {} ks · {}",p.minimum_quantity,money(p.price_cents.saturating_mul(i64::from(p.minimum_quantity))))}</p>})}</div><QuantityControl id=p.id shop/></div></div>
+                            <p class="detail-summary">{summary}</p>
+                            {purchase}
                             {p.banquet.then(||view!{<p class="banquet-product-hint">{move ||format!("Banketní pečivo celkem od {} ks. Různé druhy lze kombinovat.",shop.settings.get().banquet_minimum_quantity)}</p>})}
-                            <section class="detail-allergens" aria-label="Alergeny"><h3>"Alergeny"</h3><p>{catalog::allergen_label(&p.allergens)}</p></section>
-                            <details class="detail-ingredients"><summary>"Úplné složení"</summary><p>{if p.ingredients.trim().is_empty(){"Složení zatím nebylo doplněno. Před objednáním si je prosím ověřte u obsluhy.".into()}else{p.ingredients}}</p></details>
+                            <details class="detail-ingredients">
+                                <summary>"Složení a alergeny"<Icon name="chevron"/></summary>
+                                <section class="detail-allergens" aria-label="Alergeny"><h3>"Alergeny"</h3><p>{catalog::allergen_label(&p.allergens)}</p></section>
+                                <h3>"Složení"</h3>
+                                <p>{if p.ingredients.trim().is_empty(){"Složení zatím nebylo doplněno. Před objednáním si je prosím ověřte u obsluhy.".into()}else{p.ingredients}}</p>
+                            </details>
+                            {long_description.then(||view! {
+                                <details class="detail-description">
+                                    <summary>"Více o produktu"<Icon name="chevron"/></summary>
+                                    <CatalogDescription text=p.description/>
+                                </details>
+                            })}
                             <a class="text-button product-permalink" href=format!("/?product={}",p.id)>"Odkaz na tuto svačinu"</a>
                         </div>
                     </div>
@@ -2582,16 +2713,44 @@ fn import_team_cart(shop: Shop) {
     shop.open_cart();
 }
 #[component]
-fn VariantSelector(id: i64, shop: Shop) -> impl IntoView {
+fn VariantSelector(
+    id: i64,
+    shop: Shop,
+    #[prop(optional)] draft: Option<RwSignal<String>>,
+) -> impl IntoView {
     let options = move || {
-        shop.products
-            .get()
-            .iter()
-            .find(|p| p.id == id)
-            .map(|p| p.variants.clone())
-            .unwrap_or_default()
+        shop.products.with(|items| {
+            items
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.variants.clone())
+                .unwrap_or_default()
+        })
     };
-    view! {<Show when=move ||!options().is_empty()><label class="form-field variant-selector">"Vyberte variantu"<select aria-label=move ||format!("Varianta: {}",shop.products.get().iter().find(|p|p.id==id).map(|p|p.name.clone()).unwrap_or_default()) prop:value=move ||shop.variants.get().get(&id).cloned().unwrap_or_default() on:change=move |ev|shop.variants.update(|v|{let value=event_target_value(&ev);if value.is_empty(){v.remove(&id);}else{v.insert(id,value);}})><option value="">"Zvolte náplň nebo složení"</option>{move ||options().into_iter().map(|v|view! {<option value=v.clone()>{v.clone()}</option>}).collect_view()}</select></label></Show>}
+    let selected = move || match draft {
+        Some(value) => value.get(),
+        None => shop
+            .variants
+            .with(|v| v.get(&id).cloned().unwrap_or_default()),
+    };
+    view! {
+        <Show when=move ||!options().is_empty()>
+            <label class="form-field variant-selector">"Vyberte variantu"
+                <select aria-label=move ||format!("Varianta: {}",shop.products.with(|items|items.iter().find(|p|p.id==id).map(|p|p.name.clone()).unwrap_or_default()))
+                    prop:value=selected on:change=move |ev| {
+                        let value = event_target_value(&ev);
+                        if let Some(draft) = draft {
+                            draft.set(value);
+                        } else {
+                            shop.variants.update(|v| {if value.is_empty(){v.remove(&id);}else{v.insert(id,value);}});
+                        }
+                    }>
+                    <option value="">"Zvolte náplň nebo složení"</option>
+                    {move ||options().into_iter().map(|v|view! {<option value=v.clone()>{v.clone()}</option>}).collect_view()}
+                </select>
+            </label>
+        </Show>
+    }
 }
 #[component]
 fn ContactDetails(shop: Shop) -> impl IntoView {

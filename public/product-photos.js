@@ -6,7 +6,7 @@
   const MAX_ZOOM = 3
   const SELECTOR = '.photo-frame img.catalog-photo'
 
-  function analyzePixels(pixels, width, height) {
+  function analyzePixels(pixels, width, height, info = {}) {
     if (width < 32 || height < 32 || pixels.length !== width * height * 4) return null
     const count = width * height
     const white = new Uint8Array(count)
@@ -33,7 +33,10 @@
         if (x >= width - 2) edges[3].push(index)
       }
     }
-    if (edges.some(edge => edge.reduce((sum, i) => sum + white[i], 0) / edge.length < 0.98)) return null
+    const clearEdges = edges.map(edge => edge.reduce((sum, i) => sum + white[i], 0) / edge.length)
+    // Keep even tightly framed cutouts intact. Trimming has a higher confidence threshold.
+    info.cutout = clearEdges.every(ratio => ratio >= 0.9) || edges.some(edge => edge.some(i => pixels[i * 4 + 3] < 240))
+    if (clearEdges.some(ratio => ratio < 0.98)) return null
 
     // Only white connected to the outer border is background. White enclosed
     // inside food, crockery or packaging remains part of the subject.
@@ -97,12 +100,13 @@
     return { x: x / width, y: y / height, width: (endX - x) / width, height: (endY - y) / height }
   }
 
-  function computeTransform(bounds, naturalWidth, naturalHeight, frameWidth, frameHeight) {
+  function computeTransform(bounds, naturalWidth, naturalHeight, frameWidth, frameHeight, contain = false) {
     if (!bounds || ![naturalWidth, naturalHeight, frameWidth, frameHeight].every(value => Number.isFinite(value) && value > 0)) return null
-    const fit = Math.min(frameWidth / naturalWidth, frameHeight / naturalHeight, 1)
+    const limit = contain ? Infinity : 1
+    const fit = Math.min(frameWidth / naturalWidth, frameHeight / naturalHeight, limit)
     const cropWidth = bounds.width * naturalWidth
     const cropHeight = bounds.height * naturalHeight
-    const target = Math.min(frameWidth / cropWidth, frameHeight / cropHeight, 1)
+    const target = Math.min(frameWidth / cropWidth, frameHeight / cropHeight, limit)
     const zoom = Math.min(MAX_ZOOM, target / fit)
     if (!Number.isFinite(zoom) || zoom < 1.15) return null
     return {
@@ -122,10 +126,23 @@
       image.style.removeProperty('--photo-x')
       image.style.removeProperty('--photo-y')
     }
+    const clear = image => {
+      reset(image)
+      image.removeAttribute('data-photo-fit')
+    }
     const paint = image => {
       const item = tracked.get(image)
       if (!item || !image.isConnected) return
-      const transform = computeTransform(item.bounds, image.naturalWidth, image.naturalHeight, image.clientWidth, image.clientHeight)
+      const { naturalWidth, naturalHeight, clientWidth, clientHeight } = image
+      if (!clientWidth || !clientHeight) return
+      const gallery = image.closest('.product-gallery, .product-card')
+      if (gallery) {
+        const ratio = (naturalWidth / naturalHeight) / (clientWidth / clientHeight)
+        const cover = item.analysis && !item.analysis.cutout && ratio >= 0.6 && ratio <= 1.65
+        const fit = cover ? 'cover' : 'contain'
+        if (image.dataset.photoFit !== fit) image.dataset.photoFit = fit
+      }
+      const transform = computeTransform(item.analysis?.bounds, naturalWidth, naturalHeight, clientWidth, clientHeight, !!gallery)
       if (!transform) return reset(image)
       image.style.setProperty('--photo-zoom', transform.zoom.toFixed(5))
       image.style.setProperty('--photo-x', `${transform.x.toFixed(3)}px`)
@@ -143,7 +160,9 @@
         const context = canvas.getContext('2d', { willReadFrequently: true })
         if (!context) return null
         context.drawImage(image, 0, 0, canvas.width, canvas.height)
-        return analyzePixels(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)
+        const info = {}
+        info.bounds = analyzePixels(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, info)
+        return info
       } catch {
         // A cross-origin or unsupported image remains in its ordinary frame.
         return null
@@ -158,16 +177,22 @@
       const identity = `${source}\n${image.getAttribute('src') || ''}\n${image.getAttribute('srcset') || ''}`
       if (item.identity !== identity) {
         item.identity = identity
-        item.bounds = null
-        reset(image)
+        item.analysis = null
+        clear(image)
       }
       if (!image.complete || !image.naturalWidth) return
       if (!cache.has(source)) {
         cache.set(source, analyze(image))
         if (cache.size > 128) cache.delete(cache.keys().next().value)
       }
-      item.bounds = cache.get(source)
+      item.analysis = cache.get(source)
       paint(image)
+      if (item.displayed && item.displayed !== source && image.closest('.product-gallery')
+          && !root.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        image.animate?.([{ opacity: 0.35, translate: '0 5px' }, { opacity: 1, translate: '0 0' }],
+          { duration: 250, easing: 'ease-out' })
+      }
+      item.displayed = source
     }
     const resize = typeof root.ResizeObserver === 'function'
       ? new root.ResizeObserver(entries => entries.forEach(entry => refresh(entry.target)))
@@ -178,7 +203,7 @@
       image.removeEventListener('load', item.load)
       image.removeEventListener('error', item.error)
       resize?.unobserve(image)
-      reset(image)
+      clear(image)
       tracked.delete(image)
     }
     const reconcile = () => {
@@ -189,7 +214,7 @@
       }
       for (const image of document.querySelectorAll(SELECTOR)) {
         if (!tracked.has(image)) {
-          const item = { identity: '', bounds: null, load: () => refresh(image), error: () => reset(image) }
+          const item = { identity: '', analysis: null, load: () => refresh(image), error: () => clear(image) }
           tracked.set(image, item)
           image.addEventListener('load', item.load)
           image.addEventListener('error', item.error)

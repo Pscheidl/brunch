@@ -56,8 +56,8 @@ async function addItem(page) {
   await button(page, 'Vybrat variantu: Sendvičový box').click()
   const detail = page.getByRole('dialog', { name: product.name, exact: true })
   await detail.getByRole('combobox').selectOption('Zeleninový')
-  await button(detail, 'Přidat Sendvičový box do košíku').click()
-  await button(detail, 'Zavřít detail svačiny').click()
+  await detail.getByRole('button', { name: /^Do košíku\s*430 Kč$/ }).click()
+  await detail.waitFor({ state: 'hidden' })
 }
 async function assertCookieButtons(page, width) {
   await page.setViewportSize({ width, height: 844 })
