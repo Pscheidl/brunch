@@ -65,11 +65,6 @@
   -webkit-mask: url("brand/hero-curve.svg") 0 0 / 100% 100% no-repeat;
   mask: url("brand/hero-curve.svg") 0 0 / 100% 100% no-repeat;
 }
-.photo-index {
-  position: absolute; right: var(--gutter); bottom: 18px; padding: 5px 10px;
-  color: #fffefa; background: #15362bc4; border-radius: 22px; font-size: 10px;
-  font-weight: 700; letter-spacing: .1em;
-}
 .hero-visual::after {
   content: ""; position: absolute; width: clamp(108px, 10.15vw, 166px); aspect-ratio: 1;
   left: 6.25%; bottom: 8%; transform: translateX(-50%) rotate(-12deg);

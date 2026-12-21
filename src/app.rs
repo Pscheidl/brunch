@@ -1474,7 +1474,7 @@ fn Home() -> impl IntoView {
                         <a href="/team/"><Icon name="people"/>"Společný košík"</a>
                     </div>
                 </div>
-            </div><div class="hero-visual"><HeroPhoto shop/><span class="photo-index">"01 / DOBRÉ RÁNO"</span></div></section>
+            </div><div class="hero-visual"><HeroPhoto shop/></div></section>
             <div class="delivery-band"><div class="page-width"><DeliveryPanel shop/></div></div>
             <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><h2 id="catalog-title">"Na co máte chuť?"</h2>
                     <label class="catalog-search"><Icon name="search"/><input type="search" aria-label="Hledat v nabídce" placeholder="Najít svačinu…" prop:value=move ||search.get() on:input=move |ev|search.set(event_target_value(&ev))/></label>

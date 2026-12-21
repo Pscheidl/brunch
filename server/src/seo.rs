@@ -294,7 +294,7 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
         let photo = local_image(&site.hero_image).unwrap_or("/images/brunch-spread.webp");
         let _ = write!(
             html,
-            "<section class=\"hero page-width\"><div class=\"hero-copy\"><div class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</div><h1>Dobrá pauza.<br><span>Lepší den.</span></h1>{bakery_copy}<a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat produkty</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"><span class=\"photo-index\">01 / DOBRÉ RÁNO</span></div></section>",
+            "<section class=\"hero page-width\"><div class=\"hero-copy\"><div class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</div><h1>Dobrá pauza.<br><span>Lepší den.</span></h1>{bakery_copy}<a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat produkty</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"></div></section>",
             escape(photo),
             escape(&site.hero_image_alt)
         );
