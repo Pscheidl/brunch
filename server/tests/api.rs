@@ -416,6 +416,145 @@ async fn site_settings_validate_uploads_authorization_and_concurrent_updates() {
     app.close().await;
 }
 
+fn assert_homepage_text_defaults(settings: &Value) {
+    assert_eq!(settings["hero_eyebrow"], "Z PEKÁRNY MYSTERIUM GAUDI");
+    assert_eq!(settings["hero_title"], "Dobrá pauza.\nLepší den.");
+    assert_eq!(
+        settings["hero_text"],
+        concat!(
+            "Jsme rodinná řemeslná pekárna. Naše pečivo má čisté složení, zakládáme si na kvalitě a pečeme bez jakýchkoliv pekařských směsí či aditiv. ",
+            "Mouku odebíráme přímo od mlynáře. Ke kynutí využíváme pouze to, co naše babičky a dědečci… čas.\n",
+            "Poctivý základ svačin, doplněný čerstvými surovinami."
+        )
+    );
+    assert_eq!(settings["bakery_title"], "Pečivu dáváme čas.");
+    assert_eq!(settings["bakery_text"], "");
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn homepage_text_publishes_together_and_survives_legacy_updates() {
+    const ADMIN: &str = "/api/admin/site-settings";
+    let app = TestApp::new().await;
+    let admin = app.login("admin@example.test").await;
+    let guest = app.client();
+    let mut input = app.get(&admin, ADMIN).await;
+    assert_homepage_text_defaults(&input);
+    assert_homepage_text_defaults(&app.get(&guest, "/api/settings").await);
+
+    input["hero_eyebrow"] = json!("  Dnes z pece ");
+    input["hero_title"] = json!(" Ranní pečení. \r\n Čerstvý chléb. ");
+    input["hero_text"] = json!(" První odstavec. \r\n \r\nDruhý & <třetí>.\n");
+    input["bakery_title"] = json!(" O naší pekárně ");
+    input["bakery_text"] = json!("  Kvásek.\r\n  Mouka.  ");
+    input["delivery_area_label"] = json!("Praha");
+    let saved = app
+        .call(&admin, Method::PUT, ADMIN, Some(&input), StatusCode::OK)
+        .await;
+    assert_eq!(saved["hero_eyebrow"], "Dnes z pece");
+    assert_eq!(saved["hero_title"], "Ranní pečení.\nČerstvý chléb.");
+    assert_eq!(saved["hero_text"], "První odstavec.\nDruhý & <třetí>.");
+    assert_eq!(saved["bakery_title"], "O naší pekárně");
+    assert_eq!(saved["bakery_text"], "Kvásek.\nMouka.");
+    assert_eq!(saved["version"], 2);
+
+    let legacy = json!({"hero_image":"", "hero_image_alt":"", "version":saved["version"]});
+    let kept = app
+        .call(&admin, Method::PUT, ADMIN, Some(&legacy), StatusCode::OK)
+        .await;
+    let public = app.get(&guest, "/api/settings").await;
+    for key in [
+        "hero_eyebrow",
+        "hero_title",
+        "hero_text",
+        "bakery_title",
+        "bakery_text",
+        "delivery_area_label",
+    ] {
+        assert_eq!(kept[key], saved[key], "legacy update preserves {key}");
+        assert_eq!(public[key], saved[key], "public settings include {key}");
+    }
+
+    let mut stale = saved;
+    stale["hero_text"] = json!("Neaktuální úvod.");
+    app.call(
+        &admin,
+        Method::PUT,
+        ADMIN,
+        Some(&stale),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(app.get(&admin, ADMIN).await, kept);
+    let partial = json!({
+        "hero_image":"", "hero_image_alt":"", "version":kept["version"],
+        "hero_eyebrow":"   ", "hero_title":"Nové ráno", "bakery_text":"\r\n "
+    });
+    let updated = app
+        .call(&admin, Method::PUT, ADMIN, Some(&partial), StatusCode::OK)
+        .await;
+    assert_eq!(updated["hero_eyebrow"], "");
+    assert_eq!(updated["hero_title"], "Nové ráno");
+    assert_eq!(updated["hero_text"], kept["hero_text"]);
+    assert_eq!(updated["bakery_title"], kept["bakery_title"]);
+    assert_eq!(updated["bakery_text"], "");
+    let public = app.get(&guest, "/api/settings").await;
+    assert_eq!(public["hero_eyebrow"], "");
+    assert_eq!(public["bakery_text"], "");
+    assert_eq!(public["hero_text"], kept["hero_text"]);
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn homepage_text_validates_unicode_limits_lines_and_required_content() {
+    const ADMIN: &str = "/api/admin/site-settings";
+    let app = TestApp::new().await;
+    let admin = app.login("admin@example.test").await;
+    let mut input = app.get(&admin, ADMIN).await;
+    input["hero_eyebrow"] = json!("ř🥐".repeat(40));
+    input["hero_title"] = json!(format!("A\r\n{}", "ž".repeat(98)));
+    input["hero_text"] = json!("á".repeat(1500));
+    input["bakery_title"] = json!("í".repeat(100));
+    input["bakery_text"] = json!("ň".repeat(1500));
+    let saved = app
+        .call(&admin, Method::PUT, ADMIN, Some(&input), StatusCode::OK)
+        .await;
+    assert_eq!(saved["hero_title"], format!("A\n{}", "ž".repeat(98)));
+    for (field, invalid) in [
+        ("hero_eyebrow", "ž".repeat(81)),
+        ("hero_title", "ř".repeat(101)),
+        ("hero_text", "č".repeat(1501)),
+        ("bakery_title", "í".repeat(101)),
+        ("bakery_text", "ň".repeat(1501)),
+        ("hero_eyebrow", "A\nB".into()),
+        ("hero_title", "".into()),
+        ("hero_title", "A\n   ".into()),
+        ("hero_title", "A\nB\nC".into()),
+        ("hero_text", " \n \r\n ".into()),
+        ("bakery_title", " ".into()),
+        ("bakery_title", "A\r\nB".into()),
+        ("hero_text", "A\rB".into()),
+        ("hero_text", "A\tB".into()),
+        ("hero_title", "A\u{2028}B".into()),
+        ("bakery_text", "A\u{2029}B".into()),
+        ("bakery_text", "A\0B".into()),
+    ] {
+        let mut bad = saved.clone();
+        bad[field] = json!(invalid);
+        app.call(
+            &admin,
+            Method::PUT,
+            ADMIN,
+            Some(&bad),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    assert_eq!(app.get(&admin, ADMIN).await, saved);
+    app.close().await;
+}
+
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn analytics_measurement_id_validates_publishes_and_survives_older_admin_forms() {
@@ -1532,6 +1671,11 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
     .await
     .unwrap();
     assert_eq!(site_defaults, (1, String::new(), 1, String::new()));
+    let site: Value = sqlx::query_scalar("SELECT to_jsonb(s) FROM site_settings s WHERE id=1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_homepage_text_defaults(&site);
     let recipients: Vec<String> =
         sqlx::query_scalar("SELECT additional_order_emails FROM shop_settings WHERE id=1")
             .fetch_one(&pool)

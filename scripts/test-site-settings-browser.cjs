@@ -10,6 +10,17 @@ const defaultImage = 'images/brunch-spread.webp'
 const defaultAlt = 'Kváskový sendvič, jogurt s granolou a hummus se zeleninou na prostřeném stole'
 const selectedImage = '/api/images/8f14207b-3f35-4c15-99fa-1591443cac33'
 const selectedAlt = 'Vybraná fotografie svačiny z pekárny Mysterium Gaudi'
+const defaultCopy = {
+  hero_eyebrow: 'Z PEKÁRNY MYSTERIUM GAUDI',
+  hero_title: 'Dobrá pauza.\nLepší den.',
+  hero_text: [
+    'Jsme rodinná řemeslná pekárna.',
+    'Naše pečivo má čisté složení, zakládáme si na kvalitě a pečeme bez jakýchkoliv pekařských směsí či aditiv. Mouku odebíráme přímo od mlynáře.',
+    'Ke kynutí využíváme pouze to, co naše babičky a dědečci… čas.'
+  ].join(' ') + '\nPoctivý základ svačin, doplněný čerstvými surovinami.',
+  bakery_title: 'Pečivu dáváme čas.',
+  bakery_text: ''
+}
 const settings = { delivery_fee_cents: 0, free_delivery_from_cents: null, delivery_postal_codes: ['11000'], online_payment_enabled: false }
 const product = { id: 1, name: 'Testovací houstička', description: 'Svačina z pekárny Mysterium Gaudi', category: 'Slané', tag: '', weight: '100 g', price_cents: 12000, ingredients: '', allergens: '', image: '', active: true, stock: 99, version: 1 }
 const errors = []
@@ -72,19 +83,22 @@ async function run(browser, base, name, options = {}) {
     }, { source: expectedSource, alt: expectedAlt })
     await page.evaluate(() => document.fonts.ready)
     assert.equal(await page.locator('.hero-visual > img').count(), 1, 'one hero image')
-    assert.equal(await page.locator('.hero-copy').getByText('Z PEKÁRNY MYSTERIUM GAUDI', { exact: true }).count(), 1)
-    assert.deepEqual(await page.locator('.hero-copy > p').allInnerTexts(), [
-      [
-        'Jsme rodinná řemeslná pekárna.',
-        'Naše pečivo má čisté složení, zakládáme si na kvalitě a pečeme bez jakýchkoliv pekařských směsí či aditiv. Mouku odebíráme přímo od mlynáře.',
-        'Ke kynutí využíváme pouze to, co naše babičky a dědečci… čas.'
-      ].join(' '),
-      'Poctivý základ svačin, doplněný čerstvými surovinami.'
-    ])
-    assert.equal(await page.locator('#bakery-title').innerText(), 'Pečivu dáváme čas.')
-    assert.deepEqual(await page.locator('#pekarna p').allInnerTexts(), await page.locator('.hero-copy > p').allInnerTexts())
+    const copy = { ...defaultCopy, ...options.settings }
+    const title = page.locator('#hero-title')
+    await title.filter({ hasText: copy.hero_title.split('\n')[0] }).waitFor()
+    assert.equal(await title.innerText(), copy.hero_title)
+    if (copy.hero_title.includes('\n')) {
+      assert.equal(await title.locator('span').evaluate(node => getComputedStyle(node).fontStyle), 'italic')
+    } else assert.equal(await title.locator('br').count(), 0)
+    const eyebrow = page.locator('.hero-copy .eyebrow')
+    if (copy.hero_eyebrow) assert.equal(await eyebrow.textContent(), copy.hero_eyebrow)
+    else assert.equal(await eyebrow.isVisible(), false)
+    assert.deepEqual(await page.locator('.hero-copy > p').allInnerTexts(), copy.hero_text.split('\n'))
+    assert.equal(await page.locator('#bakery-title').innerText(), copy.bakery_title)
+    assert.deepEqual(await page.locator('#pekarna p').allInnerTexts(), (copy.bakery_text || copy.hero_text).split('\n'))
+    assert.equal(await page.locator('.hero-copy p b, #pekarna p b').count(), 0, 'Markup in editor text stays literal')
     assert(await page.evaluate(() => document.fonts.check('600 36px Fraunces')))
-    if (viewport.width >= 1000) {
+    if (viewport.width >= 1000 && copy.hero_text === defaultCopy.hero_text) {
       const lineCount = await page.locator('.hero-copy .hero-closing-sentence').evaluate(sentence => {
         const range = document.createRange()
         range.selectNodeContents(sentence)
@@ -139,6 +153,16 @@ async function main() {
   try {
     await run(browser, base, 'Older settings without hero fields retain default photo', { screenshot: 'default-desktop.png' })
     await run(browser, base, 'Empty hero fields retain default photo and description', { settings: { hero_image: '', hero_image_alt: '' } })
+    const shared = {
+      hero_eyebrow: 'Dnes v pekárně', hero_title: 'Z pece.\nNa stůl.',
+      hero_text: 'Pečeme <b>chléb</b> & rohlíky.\nZastavte se pro svačinu.',
+      bakery_title: 'Kdo peče?', bakery_text: ''
+    }
+    await run(browser, base, 'Custom introduction also appears in the bakery section', { settings: shared })
+    await run(browser, base, 'Independent bakery text, hidden eyebrow and single-line mobile title', {
+      settings: { ...shared, hero_title: 'Z pece.', hero_eyebrow: '', bakery_text: 'Tady pečeme.\nTady ochutnáváme.' },
+      viewport: { width: 390, height: 844 }
+    })
     const selected = { hero_image: selectedImage, hero_image_alt: selectedAlt }
     await run(browser, base, 'Uploaded hero photo and description render on desktop', { settings: selected, screenshot: 'selected-desktop.png' })
     await run(browser, base, 'Uploaded hero photo fits mobile layout', { settings: selected, viewport: { width: 390, height: 844 }, screenshot: 'selected-mobile.png' })

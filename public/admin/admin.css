@@ -29,6 +29,12 @@
 .site-settings-editor>[data-form-error]{margin-bottom:20px}
 .site-settings-editor h2{font-size:20px;line-height:1.4}
 .site-settings-editor>.section-note{margin-bottom:20px}
+.homepage-editor .field .hint { display:flex; flex-wrap:wrap; gap:4px 12px; }
+.homepage-editor .hint > :first-child { flex:1 1 14rem; }
+.homepage-editor .copy-length { margin-left:auto; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.homepage-editor .over-limit { color:var(--red); font-weight:650; }
+.homepage-editor textarea[rows="2"] { min-height:0; }
+.homepage-editor .bakery-text-source { padding:12px 16px; margin-bottom:16px; background:var(--brand-tint); color:var(--brand-green); border-radius:8px; font-size:14px; line-height:1.55; }
 .hero-settings-preview{margin:0 0 24px;max-width:600px}
 .hero-settings-preview img{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;border-radius:14px;background:var(--brand-tint)}
 .hero-settings-preview figcaption{margin-top:8px}

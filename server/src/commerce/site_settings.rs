@@ -20,6 +20,11 @@ pub(super) fn routes() -> Router<AppState> {
 pub(super) struct SiteSettings {
     pub(super) hero_image: String,
     pub(super) hero_image_alt: String,
+    pub(super) hero_eyebrow: String,
+    pub(super) hero_title: String,
+    pub(super) hero_text: String,
+    pub(super) bakery_title: String,
+    pub(super) bakery_text: String,
     pub(super) public_contact_email: String,
     pub(super) public_contact_phone: String,
     pub(super) seller_name: String,
@@ -35,6 +40,11 @@ pub(super) struct SiteSettings {
 struct SiteSettingsInput {
     hero_image: String,
     hero_image_alt: String,
+    hero_eyebrow: Option<String>,
+    hero_title: Option<String>,
+    hero_text: Option<String>,
+    bakery_title: Option<String>,
+    bakery_text: Option<String>,
     version: i64,
     public_contact_email: Option<String>,
     public_contact_phone: Option<String>,
@@ -64,6 +74,61 @@ fn normalize_measurement_id(value: &str) -> ApiResult<String> {
     Ok(id)
 }
 
+enum CopyField {
+    HeroEyebrow,
+    HeroTitle,
+    HeroText,
+    BakeryTitle,
+    BakeryText,
+}
+
+fn normalize_copy(value: Option<String>, field: CopyField) -> ApiResult<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let (label, max_chars, required) = match field {
+        CopyField::HeroEyebrow => ("text nad úvodním nadpisem", 80, false),
+        CopyField::HeroTitle => ("úvodní nadpis", 100, true),
+        CopyField::HeroText => ("úvodní text", 1500, true),
+        CopyField::BakeryTitle => ("nadpis sekce o pekárně", 100, true),
+        CopyField::BakeryText => ("text o pekárně", 1500, false),
+    };
+    let value = value.replace("\r\n", "\n");
+    if value
+        .chars()
+        .any(|c| (c.is_control() && c != '\n') || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(ApiError::bad_request(format!(
+            "Neplatné znaky v poli: {label}."
+        )));
+    }
+    let lines = value.split('\n').map(str::trim);
+    let text = match field {
+        CopyField::HeroEyebrow | CopyField::BakeryTitle => {
+            if value.contains('\n') {
+                return Err(ApiError::bad_request(format!(
+                    "Pole {label} musí být na jednom řádku."
+                )));
+            }
+            value.trim().to_owned()
+        }
+        CopyField::HeroTitle => {
+            let lines: Vec<_> = lines.take(3).collect();
+            if lines.len() > 2 || lines.contains(&"") {
+                return Err(ApiError::bad_request(
+                    "Úvodní nadpis musí obsahovat jeden nebo dva neprázdné řádky.",
+                ));
+            }
+            lines.join("\n")
+        }
+        CopyField::HeroText | CopyField::BakeryText => lines
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    clean(&text, label, max_chars, required).map(Some)
+}
+
 async fn admin_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -81,6 +146,11 @@ async fn update_settings(
     if input.version < 1 {
         return Err(ApiError::bad_request("Neplatná verze nastavení webu."));
     }
+    let hero_eyebrow = normalize_copy(input.hero_eyebrow, CopyField::HeroEyebrow)?;
+    let hero_title = normalize_copy(input.hero_title, CopyField::HeroTitle)?;
+    let hero_text = normalize_copy(input.hero_text, CopyField::HeroText)?;
+    let bakery_title = normalize_copy(input.bakery_title, CopyField::BakeryTitle)?;
+    let bakery_text = normalize_copy(input.bakery_text, CopyField::BakeryText)?;
     if input.hero_image.is_empty() {
         input.hero_image_alt = DEFAULT_HERO_ALT.to_owned();
     } else {
@@ -165,7 +235,10 @@ async fn update_settings(
     let updated = sqlx::query_as(
         "UPDATE site_settings SET hero_image=$1,hero_image_alt=$2,version=version+1,updated_at=now(),
          public_contact_email=$4,public_contact_phone=$5,seller_name=$6,seller_address=$7,seller_ico=$8,delivery_area_label=$9,
-         google_analytics_measurement_id=COALESCE($10,google_analytics_measurement_id)
+         google_analytics_measurement_id=COALESCE($10,google_analytics_measurement_id),
+         hero_eyebrow=COALESCE($11,hero_eyebrow),hero_title=COALESCE($12,hero_title),
+         hero_text=COALESCE($13,hero_text),bakery_title=COALESCE($14,bakery_title),
+         bakery_text=COALESCE($15,bakery_text)
          WHERE id=1 AND version=$3 RETURNING *",
     )
     .bind(input.hero_image)
@@ -178,6 +251,11 @@ async fn update_settings(
     .bind(seller_ico)
     .bind(delivery_area_label)
     .bind(measurement_id)
+    .bind(hero_eyebrow)
+    .bind(hero_title)
+    .bind(hero_text)
+    .bind(bakery_title)
+    .bind(bakery_text)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| {

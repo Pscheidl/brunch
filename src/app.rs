@@ -1465,8 +1465,8 @@ fn Home() -> impl IntoView {
         </div></header>
         <main>
             <Show when=move ||shop.payment_recovery.get().is_some() && !shop.payment_activity.get().is_redirecting()><div class="page-width api-message" role="status"><p>"Máte uloženou objednávku s online platbou. Ověřte její stav nebo pokračujte v platbě."</p><button class="button secondary" on:click=move |_|shop.resume_payment()>"Otevřít uloženou objednávku"</button></div></Show>
-            <section class="hero page-width" aria-labelledby="hero-title"><div class="hero-copy"><div class="eyebrow">"Z PEKÁRNY MYSTERIUM GAUDI"</div><h1 id="hero-title">"Dobrá pauza."<br/><span>"Lepší den."</span></h1>
-                <BakeryCopy/>
+            <section class="hero page-width" aria-labelledby="hero-title"><div class="hero-copy">
+                <BakeryCopy shop intro=true/>
                 <div class="hero-actions">
                     <a class="button primary hero-cta" href="#nabidka">"Vybrat produkty"<Icon name="down"/></a>
                     <div class="catalog-team">
@@ -1529,9 +1529,7 @@ fn Home() -> impl IntoView {
             <section class="bakery" id="pekarna" aria-labelledby="bakery-title">
                 <div class="page-width">
                     <img src="brand/bakery-bread.svg" alt="" width="1000" height="600" loading="lazy"/>
-                    <div><h2 id="bakery-title">"Pečivu dáváme "<em>"čas."</em></h2>
-                        <BakeryCopy/>
-                    </div>
+                    <div><BakeryCopy shop intro=false/></div>
                 </div>
             </section>
         </main>
@@ -1578,13 +1576,43 @@ fn NavigationLinks(shop: Shop) -> impl IntoView {
 }
 
 #[component]
-fn BakeryCopy() -> impl IntoView {
-    view! {
-        <p>
-            {bakery::INTRO}" "
-            <span class="hero-closing-sentence">{bakery::PROOFING}</span>
-        </p>
-        <p>{bakery::CLOSING}</p>
+fn BakeryCopy(shop: Shop, intro: bool) -> impl IntoView {
+    move || {
+        shop.settings.with(|settings| {
+            let copy = &settings.homepage;
+            let (heading, text) = if intro {
+                let (first, second) = bakery::hero_title(&copy.hero_title);
+                let label = (!copy.hero_eyebrow.is_empty()).then(|| {
+                    view! { <div class="eyebrow">{copy.hero_eyebrow.clone()}</div> }
+                });
+                let heading = view! {
+                    {label}
+                    <h1 id="hero-title">{first.to_owned()}
+                        {second.map(|line| view! { <br/><span>{line.to_owned()}</span> })}
+                    </h1>
+                };
+                (heading.into_any(), copy.hero_text.as_str())
+            } else {
+                let (start, end) = bakery::bakery_title(&copy.bakery_title);
+                let heading = view! {
+                    <h2 id="bakery-title">{start.to_owned()}<em>{end.to_owned()}</em></h2>
+                };
+                (
+                    heading.into_any(),
+                    bakery::section_text(&copy.hero_text, &copy.bakery_text),
+                )
+            };
+            let paragraphs = bakery::paragraphs(text)
+                .map(|(start, end)| {
+                    view! {
+                        <p>{start.to_owned()}{end.map(|sentence| view! {
+                            <span class="hero-closing-sentence">{sentence.to_owned()}</span>
+                        })}</p>
+                    }
+                })
+                .collect_view();
+            view! { {heading}{paragraphs} }
+        })
     }
 }
 

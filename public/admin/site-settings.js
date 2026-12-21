@@ -1,7 +1,61 @@
 'use strict'
 
+function homepageText(input) {
+  const lines = input.value.split('\n').map(line => line.trim())
+  return (input.name.endsWith('_text') ? lines.filter(Boolean) : lines).join('\n')
+}
+
+function homepageEditor(settings) {
+  const sharing = el('p', { class: 'bakery-text-source', id: 'bakery-text-source', role: 'status' })
+  function textField(name, label, limit, help, { rows = 1, required = true } = {}) {
+    const hint = el('span', { id: `${name}-help` }, help)
+    const counter = el('span', { class: 'copy-length', id: `${name}-length` })
+    const helpIds = [hint.id, counter.id]
+    if (name === 'bakery_text') helpIds.unshift(sharing.id)
+    const wrapper = field(label, name, settings[name], {
+      kind: rows > 1 ? 'textarea' : 'input', rows: rows > 1 ? rows : null, required,
+      hint: [hint, counter], 'aria-describedby': helpIds.join(' ')
+    })
+    const input = wrapper.querySelector('input, textarea')
+    function update() {
+      const value = homepageText(input)
+      const length = [...value].length
+      counter.textContent = `${length} / ${limit}`
+      counter.classList.toggle('over-limit', length > limit)
+      let error = ''
+      if (required && !value) error = 'Vyplňte prosím toto pole.'
+      else if (/[\p{Cc}\u2028\u2029]/u.test(input.value.replaceAll('\n', ''))) error = 'Odstraňte tabulátory a další řídicí znaky.'
+      else if (name === 'hero_title' && !/^[^\n]+(?:\n[^\n]+)?$/.test(value)) error = 'Nadpis musí mít jeden nebo dva neprázdné řádky.'
+      else if (length > limit) error = `Zkraťte text na nejvýše ${limit} znaků.`
+      input.setCustomValidity(error)
+      if (name === 'bakery_text') {
+        const message = value
+          ? 'Sekce má vlastní text. Vymazáním pole znovu použijete úvodní text.'
+          : 'Použije se úvodní text včetně jeho dalších úprav. Chcete-li zde jiný text, napište ho níže.'
+        if (sharing.textContent !== message) sharing.textContent = message
+      }
+    }
+    input.addEventListener('input', update)
+    update()
+    return wrapper
+  }
+  return el('div', { class: 'homepage-editor' },
+    el('section', { class: 'site-settings-section', 'aria-labelledby': 'intro-settings-title' },
+      el('h2', { id: 'intro-settings-title' }, 'Úvod stránky'),
+      textField('hero_eyebrow', 'Text nad hlavním nadpisem', 80, 'Pokud pole necháte prázdné, tento řádek se skryje.', { required: false }),
+      textField('hero_title', 'Hlavní nadpis', 100, 'Napište jeden nebo dva řádky. Druhý řádek se zobrazí kurzívou.', { rows: 2 }),
+      textField('hero_text', 'Úvodní text', 1500, 'Každý řádek vytvoří samostatný odstavec. Ve výchozím nastavení se úvodní text zobrazí i v sekci O pekárně.', { rows: 5 })),
+    el('section', { class: 'site-settings-section', 'aria-labelledby': 'bakery-settings-title' },
+      el('h2', { id: 'bakery-settings-title' }, 'O pekárně'),
+      textField('bakery_title', 'Nadpis sekce O pekárně', 100, 'Poslední slovo nadpisu se zobrazí kurzívou.'),
+      sharing,
+      textField('bakery_text', 'Vlastní text o pekárně', 1500, 'Nepovinné. Každý řádek vytvoří samostatný odstavec.', { rows: 4, required: false })))
+}
+
 async function siteSettingsPage() {
   const [settings, shopSettings] = await Promise.all([api('/api/admin/site-settings'), api('/api/admin/settings')])
+  const homepage = homepageEditor(settings)
+  const textInputs = [...homepage.querySelectorAll('input, textarea')]
   const defaultImage = '/images/brunch-spread.webp'
   const defaultAlt = 'Kváskový sendvič, jogurt s granolou a hummus se zeleninou na prostřeném stole'
   let selectedImage = settings.hero_image || ''
@@ -50,9 +104,11 @@ async function siteSettingsPage() {
       Object.assign(settings, await api('/api/admin/site-settings', { method: 'PUT', body: JSON.stringify({
         hero_image: selectedImage, hero_image_alt: alt, version: settings.version,
         google_analytics_measurement_id: measurementId.toUpperCase(),
+        ...Object.fromEntries(textInputs.map(input => [input.name, homepageText(input)])),
         ...Object.fromEntries(['public_contact_email', 'public_contact_phone', 'seller_name', 'seller_address', 'seller_ico', 'delivery_area_label'].map(key => [key, String(data.get(key) || '').trim()]))
       }) }))
       analyticsInput.value = settings.google_analytics_measurement_id || ''
+      for (const input of textInputs) input.value = settings[input.name]
       uploadStatus.textContent = 'Fotografie a údaje webu jsou uložené.'
       notify('Nastavení webu bylo zveřejněno.')
     } finally {
@@ -65,6 +121,7 @@ async function siteSettingsPage() {
   preview,
   el('div', { class: 'field' }, el('label', {}, el('span', {}, 'Nahrát hlavní fotografii'), upload), uploadStatus),
   description,
+  homepage,
   el('section', { class: 'site-settings-section' }, el('h2', {}, 'Veřejné kontakty a provozovatel'),
     el('p', { class: 'section-note' }, 'Tyto údaje se zobrazí zákazníkům na webu. Vyplňte skutečné ověřené údaje. Znění obchodních podmínek upravte zvlášť v jejich sekci, aby zůstala zachována historie přijatých verzí.'),
     el('div', { class: 'form-grid' },
@@ -97,6 +154,7 @@ async function siteSettingsPage() {
     reset.disabled = uploading || saving
     altInput.disabled = saving
     analyticsInput.disabled = saving
+    for (const input of textInputs) input.disabled = saving
   }
   altInput.addEventListener('input', updatePreview)
   upload.addEventListener('change', async () => {
@@ -130,7 +188,7 @@ async function siteSettingsPage() {
       upload.value = ''
     }
   })
-  return [header('Obecné nastavení webu', 'Hlavní fotografie, veřejné kontakty, měření návštěvnosti a pravidla objednávek.', button('Obnovit', renderPage)), banquetMinimumForm(shopSettings), form]
+  return [header('Obecné nastavení webu', 'Fotografie a texty úvodní stránky, veřejné kontakty, měření návštěvnosti a pravidla objednávek.', button('Obnovit', renderPage)), banquetMinimumForm(shopSettings), form]
 }
 
 function banquetMinimumForm(settings) {

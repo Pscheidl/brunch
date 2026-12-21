@@ -31,7 +31,11 @@ async function main() {
   const defaultAlt = 'Kváskový sendvič, jogurt s granolou a hummus se zeleninou na prostřeném stole'
   const customImage = '/api/images/12345678-1234-4234-9234-123456789012'
   const contacts = { public_contact_email: '', public_contact_phone: '', seller_name: '', seller_address: '', seller_ico: '', delivery_area_label: '' }
-  let settings = { ...contacts, hero_image: '', hero_image_alt: defaultAlt, version: 1 }
+  const initialCopy = {
+    hero_eyebrow: 'Z naší pekárny', hero_title: 'Ráno.\nU nás.', hero_text: 'Vítejte v pekárně.',
+    bakery_title: 'Kde pečeme?', bakery_text: ''
+  }
+  let settings = { ...contacts, ...initialCopy, hero_image: '', hero_image_alt: defaultAlt, version: 1 }
   let uploadStarted
   const uploadedPhoto = await fs.readFile(path.join(root, 'images/brunch-spread.webp'))
   page.on('pageerror', error => errors.push(error.message))
@@ -71,6 +75,17 @@ async function main() {
   const preview = () => page.locator('.hero-settings-preview img')
   const description = () => page.getByLabel('Popis hlavní fotografie', { exact: true })
   const measurement = page.getByLabel('ID měření GA4 nebo kontejneru GTM', { exact: true })
+  const copyInputs = {
+    hero_eyebrow: page.getByLabel('Text nad hlavním nadpisem', { exact: true }),
+    hero_title: page.getByLabel('Hlavní nadpis', { exact: true }),
+    hero_text: page.getByLabel('Úvodní text', { exact: true }),
+    bakery_title: page.getByLabel('Nadpis sekce O pekárně', { exact: true }),
+    bakery_text: page.getByLabel('Vlastní text o pekárně', { exact: true })
+  }
+  async function checkCopy(copy) {
+    for (const [key, input] of Object.entries(copyInputs)) assert.equal(await input.inputValue(), copy[key])
+    assert.match(await page.locator('#bakery-text-source').innerText(), copy.bakery_text ? /vlastní text/ : /Použije se úvodní text/)
+  }
   const beginUpload = async () => {
     const started = new Promise(resolve => { uploadStarted = resolve })
     await input().setInputFiles(path.join(root, 'images/brunch-spread.webp'))
@@ -88,6 +103,24 @@ async function main() {
     assert.equal(await description().getAttribute('maxlength'), '500')
     assert.equal(await description().evaluate(node => node.readOnly), true)
     assert.equal(await measurement.inputValue(), '', 'Legacy responses default to analytics disabled')
+    await checkCopy(initialCopy)
+    for (const [key, limit] of Object.entries({ hero_eyebrow: 80, hero_title: 100, hero_text: 1500, bakery_title: 100, bakery_text: 1500 })) {
+      const input = copyInputs[key]
+      await input.fill('🥐'.repeat(limit))
+      assert.equal(await input.evaluate(node => node.validity.valid), true)
+      await input.fill('a'.repeat(limit + 1))
+      assert.equal(await input.evaluate(node => node.validity.valid), false)
+      await input.fill('  ')
+      assert.equal(await input.evaluate(node => node.validity.valid), ['hero_eyebrow', 'bakery_text'].includes(key))
+    }
+    for (const title of ['První\nDruhý\nTřetí', 'První\n ', '\nDruhý', 'První\tDruhý']) {
+      await copyInputs.hero_title.fill(title)
+      assert.equal(await copyInputs.hero_title.evaluate(node => node.validity.valid), false)
+    }
+    const shared = { hero_eyebrow: '', hero_title: 'Z pece.\nNa stůl.', hero_text: 'Pečeme <b>chléb</b>.\nStavte se.', bakery_title: 'O nás', bakery_text: '' }
+    await copyInputs.hero_title.fill(' Z pece. \n Na stůl. ')
+    await copyInputs.hero_text.fill(' Pečeme <b>chléb</b>. \n\n Stavte se. ')
+    await copyInputs.bakery_title.fill(shared.bakery_title)
     for (const invalid of ['<script>', 'G-' + 'Z'.repeat(63), 'AW-12345', 'GTM-', 'GTM-123&x=abc']) {
       await measurement.fill(invalid)
       await page.getByRole('button', { name: 'Uložit a zveřejnit', exact: true }).click()
@@ -133,8 +166,12 @@ async function main() {
     assert.equal(await preview().getAttribute('alt'), 'Čerstvé pečivo a ovoce na stole')
     assert.equal((await save()).status(), 200)
     await page.getByText('Nastavení webu bylo zveřejněno.', { exact: true }).waitFor()
-    assert.deepEqual(saves[0], { ...contacts, google_analytics_measurement_id: 'G-SHOP123', hero_image: customImage, hero_image_alt: 'Čerstvé pečivo a ovoce na stole', version: 1 })
+    assert.deepEqual(saves[0], { ...contacts, ...shared, google_analytics_measurement_id: 'G-SHOP123', hero_image: customImage, hero_image_alt: 'Čerstvé pečivo a ovoce na stole', version: 1 })
     await page.reload()
+    await checkCopy(shared)
+    const separate = { ...shared, hero_eyebrow: 'Z pekárny', hero_title: 'Dnešní nabídka', bakery_text: 'U nás v pekárně.\nKaždé ráno.' }
+    for (const [key, value] of Object.entries(separate)) await copyInputs[key].fill(value)
+    await checkCopy(separate)
     assert.equal(await measurement.inputValue(), 'G-SHOP123')
     const changedId = 'GTM-' + 'B'.repeat(62)
     await measurement.fill(changedId.toLowerCase())
@@ -145,7 +182,7 @@ async function main() {
     assert.equal(saves.length, 1, 'Reset is only a draft until saved')
     assert.equal((await save()).status(), 200)
     await page.getByText('Nastavení webu bylo zveřejněno.', { exact: true }).waitFor()
-    assert.deepEqual(saves[1], { ...contacts, google_analytics_measurement_id: changedId, hero_image: '', hero_image_alt: defaultAlt, version: 2 })
+    assert.deepEqual(saves[1], { ...contacts, ...separate, google_analytics_measurement_id: changedId, hero_image: '', hero_image_alt: defaultAlt, version: 2 })
 
     const conflictUpload = await beginUpload()
     await conflictUpload({ json: { url: customImage } })
@@ -156,6 +193,7 @@ async function main() {
     await page.getByText('Fotografie je nahraná.', { exact: false }).waitFor()
     assert.equal(await description().inputValue(), 'Rozpracovaný popis fotografie', 'A new upload preserves a custom draft description')
     await measurement.fill('')
+    await copyInputs.bakery_text.fill('Rozepsaná změna')
     settings = { ...settings, version: 4 }
     assert.equal((await save()).status(), 409)
     await page.locator('[data-form-error]').getByText('Nastavení mezitím změnil jiný správce.', { exact: false }).waitFor()
@@ -165,6 +203,7 @@ async function main() {
     assert.equal(settings.hero_image, '', 'A stale save must not change the published image')
     assert.equal(settings.google_analytics_measurement_id, changedId, 'Version conflicts preserve the published ID')
     assert.equal(await measurement.inputValue(), '', 'Version conflicts preserve the draft')
+    await checkCopy({ ...separate, bakery_text: 'Rozepsaná změna' })
     assert.equal(saves[2].version, 3)
     await page.screenshot({ path: path.join(output, 'editor-desktop.png'), fullPage: true })
     for (const width of [390, 320]) {
@@ -174,13 +213,16 @@ async function main() {
     }
     await page.reload()
     assert.equal(await measurement.inputValue(), changedId)
+    await checkCopy(separate)
+    await copyInputs.bakery_text.fill('')
     await measurement.fill('')
     assert.equal((await save()).status(), 200)
     assert.equal(settings.google_analytics_measurement_id, '')
     await page.reload()
     assert.equal(await measurement.inputValue(), '', 'Clearing the measurement ID persists')
+    await checkCopy({ ...separate, bakery_text: '' })
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ result: 'passed', checks: ['legacy analytics settings', 'measurement ID validation and normalization', 'measurement ID save, reload, change and clear', 'independent banquet settings', 'default photo and description', '80 MiB local limit', 'clear old upload error', 'pending upload controls', 'failed upload preserves photo', 'binary upload and cropped preview', 'explicit save', 'draft reset and save', 'custom description preserved on replacement', 'version conflict preserves draft', '390px and 320px layouts', 'no browser errors or deletion requests'], screenshots: output }, null, 2))
+    console.log(JSON.stringify({ result: 'passed', checks: ['shared and separate bakery text, save, reload and clear', 'heading lines, required text and Unicode limits', 'legacy analytics settings', 'measurement ID validation and normalization', 'measurement ID save, reload, change and clear', 'independent banquet settings', 'default photo and description', '80 MiB local limit', 'clear old upload error', 'pending upload controls', 'failed upload preserves photo', 'binary upload and cropped preview', 'explicit save', 'draft reset and save', 'custom description preserved on replacement', 'version conflict preserves draft', '390px and 320px layouts', 'no browser errors or deletion requests'], screenshots: output }, null, 2))
   } finally {
     await browser.close()
     await new Promise(resolve => server.close(resolve))

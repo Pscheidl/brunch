@@ -60,6 +60,11 @@ struct Site {
     google_analytics_measurement_id: String,
     hero_image: String,
     hero_image_alt: String,
+    hero_eyebrow: String,
+    hero_title: String,
+    hero_text: String,
+    bakery_title: String,
+    bakery_text: String,
     delivery_area_label: String,
     public_contact_email: String,
     public_contact_phone: String,
@@ -192,8 +197,17 @@ async fn render(
     if id.is_some() && selected.is_none() {
         return Ok(None);
     }
-    let site: Site = sqlx::query_as("SELECT s.google_analytics_measurement_id,s.hero_image,s.hero_image_alt,s.delivery_area_label,s.public_contact_email,s.public_contact_phone,p.enabled,p.name,p.street,p.city,p.postal_code,p.instructions,p.parking_free,p.slots,b.banquet_minimum_quantity FROM site_settings s CROSS JOIN pickup_settings p CROSS JOIN shop_settings b WHERE s.id=1 AND p.id=1 AND b.id=1")
-        .fetch_one(&state.pool).await?;
+    let site: Site = sqlx::query_as(
+        "SELECT s.google_analytics_measurement_id,s.hero_image,s.hero_image_alt,
+                s.hero_eyebrow,s.hero_title,s.hero_text,s.bakery_title,s.bakery_text,
+                s.delivery_area_label,s.public_contact_email,s.public_contact_phone,
+                p.enabled,p.name,p.street,p.city,p.postal_code,p.instructions,p.parking_free,p.slots,
+                b.banquet_minimum_quantity
+         FROM site_settings s CROSS JOIN pickup_settings p CROSS JOIN shop_settings b
+         WHERE s.id=1 AND p.id=1 AND b.id=1",
+    )
+    .fetch_one(&state.pool)
+    .await?;
     let template =
         tokio::fs::read_to_string(std::path::Path::new(&state.config.dist_dir).join("index.html"))
             .await
@@ -276,15 +290,23 @@ async fn render(
     Ok(Some(analytics::html_response(html, measurement_id)))
 }
 
+fn bakery_paragraphs(html: &mut String, text: &str) {
+    for (start, end) in bakery::paragraphs(text) {
+        let _ = write!(html, "<p>{}", escape(start));
+        if let Some(sentence) = end {
+            let _ = write!(
+                html,
+                r#"<span class="hero-closing-sentence">{}</span>"#,
+                escape(sentence)
+            );
+        }
+        html.push_str("</p>");
+    }
+}
+
 fn public_content(products: &[Product], selected: Option<&Product>, site: &Site) -> String {
     let mut html = String::from(
         "<div id=\"server-content\"><header class=\"site-header\"><div class=\"header-inner page-width\"><a class=\"brand\" href=\"/\"><img class=\"brand-wordmark\" src=\"/brand/wordmark.svg\" width=\"704\" height=\"168\" alt=\"Brunch Éra\"></a><nav aria-label=\"Hlavní navigace\"><a href=\"/#nabidka\">Naše nabídka</a></nav></div></header><main>",
-    );
-    let bakery_copy = format!(
-        r#"<p>{} <span class="hero-closing-sentence">{}</span></p><p>{}</p>"#,
-        escape(bakery::INTRO),
-        escape(bakery::PROOFING),
-        escape(bakery::CLOSING)
     );
     if let Some(product) = selected {
         html.push_str("<section class=\"page-width server-product\" itemscope itemtype=\"https://schema.org/Product\"><a class=\"text-button\" href=\"/#nabidka\">Zpět na nabídku</a>");
@@ -293,9 +315,24 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
         html.push_str("</section>");
     } else {
         let photo = local_image(&site.hero_image).unwrap_or("/images/brunch-spread.webp");
+        html.push_str(r#"<section class="hero page-width"><div class="hero-copy">"#);
+        if !site.hero_eyebrow.is_empty() {
+            let _ = write!(
+                html,
+                r#"<div class="eyebrow">{}</div>"#,
+                escape(&site.hero_eyebrow)
+            );
+        }
+        let (first, second) = bakery::hero_title(&site.hero_title);
+        let _ = write!(html, "<h1>{}", escape(first));
+        if let Some(second) = second {
+            let _ = write!(html, "<br><span>{}</span>", escape(second));
+        }
+        html.push_str("</h1>");
+        bakery_paragraphs(&mut html, &site.hero_text);
         let _ = write!(
             html,
-            "<section class=\"hero page-width\"><div class=\"hero-copy\"><div class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</div><h1>Dobrá pauza.<br><span>Lepší den.</span></h1>{bakery_copy}<a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat produkty</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"></div></section>",
+            "<a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat produkty</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"></div></section>",
             escape(photo),
             escape(&site.hero_image_alt)
         );
@@ -313,10 +350,18 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
         "</div><p class=\"catalog-disclaimer\">Konečné ceny včetně případné DPH.</p></section>",
     );
     if selected.is_none() {
+        let (start, end) = bakery::bakery_title(&site.bakery_title);
         let _ = write!(
             html,
-            r#"<section class="bakery" id="pekarna" aria-labelledby="bakery-title"><div class="page-width"><img src="/brand/bakery-bread.svg" alt="" width="1000" height="600" loading="lazy"><div><h2 id="bakery-title">Pečivu dáváme <em>čas.</em></h2>{bakery_copy}</div></div></section>"#
+            r#"<section class="bakery" id="pekarna" aria-labelledby="bakery-title"><div class="page-width"><img src="/brand/bakery-bread.svg" alt="" width="1000" height="600" loading="lazy"><div><h2 id="bakery-title">{}<em>{}</em></h2>"#,
+            escape(start),
+            escape(end)
         );
+        bakery_paragraphs(
+            &mut html,
+            bakery::section_text(&site.hero_text, &site.bakery_text),
+        );
+        html.push_str("</div></div></section>");
     }
     html.push_str("<section class=\"page-width server-delivery\">");
     if site.enabled {

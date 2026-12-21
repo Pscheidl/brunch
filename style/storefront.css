@@ -36,11 +36,12 @@
   padding: clamp(38px, 3.1vw, 60px) var(--edge);
 }
 .hero-copy { width: 46%; }
+.hero-copy, .bakery .page-width > div { min-width: 0; overflow-wrap: anywhere; }
 .hero-copy .eyebrow, .how-section .eyebrow {
   display: flex; align-items: center; gap: 11px; color: #775327; font-weight: 800;
   font-size: 11.5px; letter-spacing: .15em; line-height: 1.4;
 }
-.hero-copy .eyebrow::before { content: ""; width: 40px; height: 25px; background: url("brand/sunrise.svg") center/contain no-repeat; }
+.hero-copy .eyebrow::before { content: ""; flex: none; width: 40px; height: 25px; background: url("brand/sunrise.svg") center/contain no-repeat; }
 .hero h1, .section-heading h2, .bakery h2, .contact-section h2, .server-product h1 {
   font: 600 clamp(41px, 3.65vw, 58px)/1.07 var(--serif);
   color: var(--green); letter-spacing: -.033em; text-wrap: balance;

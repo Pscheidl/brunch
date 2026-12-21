@@ -539,7 +539,10 @@ async fn settings(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
         "delivery_postal_codes": checkout.delivery_postal_codes, "banquet_minimum_quantity": checkout.banquet_minimum_quantity,
         "card_on_delivery_enabled": checkout.card_on_delivery_enabled, "cash_on_delivery_enabled": checkout.cash_on_delivery_enabled,
         "online_payment_enabled": environment.is_some(), "online_payment_environment": environment,
-        "hero_image": site.hero_image, "hero_image_alt": site.hero_image_alt, "public_contact_email": site.public_contact_email,
+        "hero_image": site.hero_image, "hero_image_alt": site.hero_image_alt,
+        "hero_eyebrow": site.hero_eyebrow, "hero_title": site.hero_title, "hero_text": site.hero_text,
+        "bakery_title": site.bakery_title, "bakery_text": site.bakery_text,
+        "public_contact_email": site.public_contact_email,
         "public_contact_phone": site.public_contact_phone, "seller_name": site.seller_name, "seller_address": site.seller_address,
         "seller_ico": site.seller_ico, "delivery_area_label": site.delivery_area_label, "pickup": pickup,
         "google_analytics_measurement_id": site.google_analytics_measurement_id

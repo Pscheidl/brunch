@@ -245,6 +245,52 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn homepage_uses_shared_or_separate_escaped_bakery_copy() {
+    let app = TestApp::new().await;
+    sqlx::query(
+        "UPDATE site_settings SET hero_eyebrow=$1,hero_title=$2,hero_text=$3,bakery_title=$4 WHERE id=1",
+    )
+    .bind("Pečivo & káva")
+    .bind("Dobré ráno!\n<em>Vítejte.</em>")
+    .bind("První odstavec. Druhá věta.\n<script>test</script>")
+    .bind("Pekárna <u>nás</u>")
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let shared = app.get("/").await.text().await.unwrap();
+    assert!(shared.contains(r#"<div class="eyebrow">Pečivo &amp; káva</div>"#));
+    assert!(shared.contains("<h1>Dobré ráno!<br><span>&lt;em&gt;Vítejte.&lt;/em&gt;</span></h1>"));
+    assert!(shared.contains("Pekárna <em>&lt;u&gt;nás&lt;/u&gt;</em>"));
+    assert_eq!(shared.matches("První odstavec.").count(), 2);
+    assert_eq!(
+        shared
+            .matches("<p>&lt;script&gt;test&lt;/script&gt;</p>")
+            .count(),
+        2
+    );
+    assert!(!shared.contains("<script>test</script>"));
+
+    sqlx::query(
+        "UPDATE site_settings SET hero_eyebrow='', hero_title='Vítejte', bakery_text=$1 WHERE id=1",
+    )
+    .bind("Pouze dole.\nMáslo & mouka.")
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let separate = app.get("/").await.text().await.unwrap();
+    assert!(separate.contains(r#"<div class="hero-copy"><h1>Vítejte</h1>"#));
+    assert_eq!(separate.matches("První odstavec.").count(), 1);
+    assert_eq!(
+        separate
+            .matches("<p>Pouze dole.</p><p>Máslo &amp; mouka.</p>")
+            .count(),
+        1
+    );
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn analytics_configuration_is_in_public_html_before_the_storefront_loads() {
     let app = TestApp::new().await;
     let product = app.product("Houstička", true).await;

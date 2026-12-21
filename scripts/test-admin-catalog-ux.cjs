@@ -31,7 +31,10 @@ async function main() {
     { id: 2, name: 'Koláčky', description: 'Tvarohová náplň. Minimální odběr činí 30 kusů.', craft_note: null, category: 'Sladké', weight: '40', ingredients: '', allergens: '', price_cents: 3500, minimum_quantity: 0, stock: 0, active: true, image: '', version: 1, variants: [] },
     { id: 3, name: 'Archivované ovoce', description: 'Jablka a hrušky', category: '', weight: '100 g', ingredients: 'Jablka a hrušky', allergens: 'Bez alergenů', price_cents: 5500, minimum_quantity: 0, stock: 0, active: false, image: '', version: 1, variants: [] }
   ]
-  let settings = { hero_image: '', hero_image_alt: '', version: 1, public_contact_email: '', public_contact_phone: '', seller_name: '', seller_address: '', seller_ico: '', delivery_area_label: '' }
+  let settings = {
+    hero_title: 'Pečeme', hero_text: 'Vítejte v pekárně.', bakery_title: 'O nás', hero_eyebrow: '', bakery_text: '',
+    hero_image: '', hero_image_alt: '', version: 1, public_contact_email: '', public_contact_phone: '', seller_name: '', seller_address: '', seller_ico: '', delivery_area_label: ''
+  }
   let requests = [{ id: 'request-1', order_id: 'order-1', order_number: 'BE-TEST', email: 'customer@example.test', kind: 'change', message: 'Prosím jiné patro <img src=x onerror=alert(1)>', status: 'pending', response: '', version: 1, created_at: '2026-11-21T10:00:00Z', resolved_at: null }]
   const patches = []
   page.on('pageerror', error => errors.push(error.message))

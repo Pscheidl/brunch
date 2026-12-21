@@ -60,8 +60,33 @@ impl Product {
     }
 }
 
+/// The previous wording is also the fallback for an older settings response.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct HomepageCopy {
+    pub hero_eyebrow: String,
+    pub hero_title: String,
+    pub hero_text: String,
+    pub bakery_title: String,
+    pub bakery_text: String,
+}
+
+impl Default for HomepageCopy {
+    fn default() -> Self {
+        Self {
+            hero_eyebrow: "Z PEKÁRNY MYSTERIUM GAUDI".into(),
+            hero_title: "Dobrá pauza.\nLepší den.".into(),
+            hero_text: "Jsme rodinná řemeslná pekárna. Naše pečivo má čisté složení, zakládáme si na kvalitě a pečeme bez jakýchkoliv pekařských směsí či aditiv. Mouku odebíráme přímo od mlynáře. Ke kynutí využíváme pouze to, co naše babičky a dědečci… čas.\nPoctivý základ svačin, doplněný čerstvými surovinami.".into(),
+            bakery_title: "Pečivu dáváme čas.".into(),
+            bakery_text: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Settings {
+    #[serde(flatten)]
+    pub homepage: HomepageCopy,
     #[serde(default = "default_banquet_minimum")]
     pub banquet_minimum_quantity: u32,
     #[serde(default)]
@@ -144,6 +169,7 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            homepage: HomepageCopy::default(),
             banquet_minimum_quantity: default_banquet_minimum(),
             pickup: PickupSettings::default(),
             delivery_fee_cents: 0,
