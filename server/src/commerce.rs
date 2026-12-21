@@ -87,6 +87,7 @@ struct Product {
     id: i64,
     name: String,
     description: String,
+    craft_note: String,
     category: String,
     tag: String,
     weight: String,
@@ -115,6 +116,7 @@ struct ProductInput {
     name: String,
     #[serde(default)]
     description: String,
+    craft_note: Option<String>,
     #[serde(default)]
     category: String,
     #[serde(default)]
@@ -188,6 +190,14 @@ impl ProductInput {
         }
         self.name = clean(&self.name, "název", 200, true)?;
         self.description = clean(&self.description, "popis", 5000, false)?;
+        if let Some(note) = &mut self.craft_note {
+            *note = clean(note, "poznámka z pekárny", 120, false)?;
+            if note.contains(['\n', '\t', '\u{2028}', '\u{2029}']) {
+                return Err(ApiError::bad_request(
+                    "Poznámka z pekárny musí být na jednom řádku.",
+                ));
+            }
+        }
         self.category = clean(&self.category, "kategorie", 80, false)?;
         self.tag = clean(&self.tag, "štítek", 80, false)?;
         self.weight = clean(&self.weight, "hmotnost", 80, false)?;
@@ -329,14 +339,15 @@ async fn create_product(
     categories::ensure(&mut tx, &input.category).await?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO products(name,description,category,tag,weight,price_cents,ingredients,allergens,
-                              image,active,stock,minimum_quantity,variants,banquet,images)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id",
+                              image,active,stock,minimum_quantity,variants,banquet,images,craft_note)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id",
     ).bind(&input.name).bind(&input.description).bind(&input.category).bind(&input.tag)
         .bind(&input.weight).bind(input.price_cents).bind(&input.ingredients)
         .bind(&input.allergens).bind(input.image.as_deref().unwrap_or_default())
         .bind(input.active).bind(input.stock).bind(input.minimum_quantity.unwrap_or(0))
         .bind(input.variants.as_deref().unwrap_or(&[])).bind(input.banquet.unwrap_or(false))
-        .bind(input.images.as_deref().unwrap_or_default()).fetch_one(&mut *tx).await?;
+        .bind(input.images.as_deref().unwrap_or_default())
+        .bind(input.craft_note.as_deref().unwrap_or_default()).fetch_one(&mut *tx).await?;
     sqlx::query("INSERT INTO product_prices(product_id,price_cents,changed_by) VALUES ($1,$2,$3)")
         .bind(id)
         .bind(input.price_cents)
@@ -380,13 +391,29 @@ async fn update_product(
         "UPDATE products SET name=$2,description=$3,category=$4,tag=$5,weight=$6,price_cents=$7,
                  ingredients=$8,allergens=$9,image=COALESCE($10,image),active=$11,stock=$12,
                  minimum_quantity=COALESCE($13,minimum_quantity),variants=COALESCE($14,variants),
-                 banquet=COALESCE($15,banquet),images=COALESCE($16,images),version=version+1,updated_at=now()
+                 banquet=COALESCE($15,banquet),images=COALESCE($16,images),
+                 craft_note=COALESCE($17,craft_note),version=version+1,updated_at=now()
          WHERE id=$1",
-    ).bind(id).bind(&input.name).bind(&input.description).bind(&input.category).bind(&input.tag)
-        .bind(&input.weight).bind(input.price_cents).bind(&input.ingredients)
-        .bind(&input.allergens).bind(&input.image).bind(input.active).bind(input.stock)
-        .bind(input.minimum_quantity).bind(input.variants).bind(input.banquet).bind(input.images)
-        .execute(&mut *tx).await?;
+    )
+    .bind(id)
+    .bind(&input.name)
+    .bind(&input.description)
+    .bind(&input.category)
+    .bind(&input.tag)
+    .bind(&input.weight)
+    .bind(input.price_cents)
+    .bind(&input.ingredients)
+    .bind(&input.allergens)
+    .bind(&input.image)
+    .bind(input.active)
+    .bind(input.stock)
+    .bind(input.minimum_quantity)
+    .bind(input.variants)
+    .bind(input.banquet)
+    .bind(input.images)
+    .bind(input.craft_note)
+    .execute(&mut *tx)
+    .await?;
     if old.price_cents != input.price_cents {
         sqlx::query(
             "INSERT INTO product_prices(product_id,price_cents,changed_by) VALUES ($1,$2,$3)",

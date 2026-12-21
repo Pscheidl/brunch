@@ -609,6 +609,130 @@ async fn public_contacts_validate_publish_preserve_legacy_updates_and_conflict()
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn product_craft_note_survives_reorder_and_legacy_edits_until_explicitly_cleared() {
+    let app = TestApp::new().await;
+    let admin = app.login("admin@example.test").await;
+    let guest = app.client();
+    let collection = "/api/admin/products";
+    let note = "Pečeme z žitného kvásku & necháváme kynout přes noc.";
+    let product = app
+        .post(
+            &admin,
+            collection,
+            &json!({"name":"Chléb", "price_cents":8500, "craft_note":format!("  {note}  ")}),
+        )
+        .await;
+    assert_eq!(product["craft_note"], note);
+    let path = format!("{collection}/{}", product["id"]);
+    let catalog = app.get(&guest, "/api/products").await;
+    let ids: Vec<_> = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_i64().unwrap())
+        .collect();
+    let mut reordered = ids.clone();
+    reordered.rotate_right(1);
+    app.call(
+        &admin,
+        Method::PUT,
+        "/api/admin/products/order",
+        Some(&json!({"previous_ids":ids, "product_ids":reordered})),
+        StatusCode::OK,
+    )
+    .await;
+    for (client, route) in [(&admin, collection), (&guest, "/api/products")] {
+        let first = &app.get(client, route).await[0];
+        assert_eq!(first["id"], product["id"]);
+        assert_eq!(first["craft_note"], note);
+        assert_eq!(first["version"], product["version"]);
+    }
+
+    let mut legacy = product_input(&product);
+    legacy.as_object_mut().unwrap().remove("craft_note");
+    legacy["name"] = json!("Žitný chléb");
+    let saved = app
+        .call(&admin, Method::PUT, &path, Some(&legacy), StatusCode::OK)
+        .await;
+    assert_eq!(saved["craft_note"], note);
+    let mut stale = product_input(&product);
+    stale["craft_note"] = json!("Starší text");
+    app.call(
+        &admin,
+        Method::PUT,
+        &path,
+        Some(&stale),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(app.get(&guest, "/api/products").await[0], saved);
+
+    let mut clear = product_input(&saved);
+    clear["craft_note"] = json!("   ");
+    let cleared = app
+        .call(&admin, Method::PUT, &path, Some(&clear), StatusCode::OK)
+        .await;
+    assert_eq!(cleared["craft_note"], "");
+    assert_eq!(app.get(&guest, "/api/products").await[0], cleared);
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
+async fn product_craft_note_is_optional_single_line_and_limited_by_unicode_characters() {
+    let app = TestApp::new().await;
+    let admin = app.login("admin@example.test").await;
+    let collection = "/api/admin/products";
+    let mut input = json!({"name":"Rohlík","price_cents":1200});
+    let product = app.post(&admin, collection, &input).await;
+    assert_eq!(product["craft_note"], "");
+    let path = format!("{collection}/{}", product["id"]);
+    let limit = "ř🥐".repeat(60);
+    input["craft_note"] = json!(format!("{limit}á"));
+    app.call(
+        &admin,
+        Method::POST,
+        collection,
+        Some(&input),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    input["version"] = product["version"].clone();
+    for invalid in [
+        format!("{limit}á"),
+        "dva\nřádky".into(),
+        "dva\rřádky".into(),
+        "mezera\ttab".into(),
+        "dva\u{2028}řádky".into(),
+        "dva\u{2029}odstavce".into(),
+    ] {
+        input["craft_note"] = json!(invalid);
+        app.call(
+            &admin,
+            Method::PUT,
+            &path,
+            Some(&input),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    input["craft_note"] = json!(format!("  {limit}  "));
+    let saved = app
+        .call(&admin, Method::PUT, &path, Some(&input), StatusCode::OK)
+        .await;
+    assert_eq!(saved["craft_note"], limit);
+    assert!(
+        app.get(&admin, collection)
+            .await
+            .as_array()
+            .unwrap()
+            .contains(&saved)
+    );
+    app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL via TEST_DATABASE_URL"]
 async fn product_gallery_preserves_order_cover_and_shared_photos() {
     let app = TestApp::new().await;
     let admin = app.login("admin@example.test").await;
@@ -1285,7 +1409,7 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
     let comparisons = [
         (
             "products",
-            " - 'minimum_quantity' - 'variants' - 'banquet' - 'vegan' - 'images'",
+            " - 'minimum_quantity' - 'variants' - 'banquet' - 'vegan' - 'images' - 'craft_note'",
         ),
         ("images", ""),
         ("product_prices", ""),
@@ -1333,6 +1457,12 @@ async fn upgrade_preserves_existing_products_photos_orders_and_settings() {
             .await
             .unwrap();
     assert_eq!(positions, [(1, Some(0)), (2, None), (3, Some(1))]);
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT bool_and(craft_note='') FROM catalog_products")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    );
     assert_eq!(
         galleries,
         [
@@ -1460,7 +1590,7 @@ async fn plant_filter_removal_preserves_catalog_and_prices() {
     .await
     .unwrap();
     let comparisons = [
-        ("products", " - 'vegan' - 'images'"),
+        ("products", " - 'vegan' - 'images' - 'craft_note'"),
         ("categories", ""),
         ("product_prices", ""),
     ];

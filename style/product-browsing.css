@@ -3,6 +3,9 @@
 .product-card { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; }
 .product-card .product-info { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 0; }
 .product-card .product-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-top: 18px; }
+.product-card .product-intro { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+.product-card .craft-note { border-bottom: 1px solid var(--line); padding-bottom: 13px; }
+.detail-content .craft-note + .detail-purchase { margin-top: 16px; }
 .product-card h3, .product-dialog h2 { font-family: var(--serif); font-weight: 600; color: var(--green); }
 .product-card h3 { min-height: 0; font-size: clamp(23px, 2vw, 32px); line-height: 1.15; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .product-weight { flex: none; max-width: 30%; font-size: 14px; font-weight: 550; color: var(--muted); overflow-wrap: anywhere; }

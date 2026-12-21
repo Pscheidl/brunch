@@ -185,6 +185,7 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     let html = response.text().await.unwrap();
     assert!(html.contains("id=\"server-content\""));
     assert!(html.contains("Bylinková houstička"));
+    assert!(!html.contains("class=\"craft-note\""));
     assert!(html.contains("Vyprodaná houstička"));
     let headings: Vec<_> = html
         .split("<h3><a href=\"/?product=")
@@ -490,10 +491,11 @@ async fn metadata_and_visible_content_escape_untrusted_product_text() {
     let id = app
         .product("Sýr & <script>alert(1)</script> \"premium\"", true)
         .await;
-    sqlx::query("UPDATE products SET description=$1, ingredients=$2, allergens=$3 WHERE id=$4")
+    sqlx::query("UPDATE products SET description=$1, ingredients=$2, allergens=$3, craft_note=$4 WHERE id=$5")
         .bind("Popis <img src=x onerror=alert(2)> & chuť")
         .bind("Mouka </p><script>alert(3)</script>")
         .bind("Lepek <b>mléko</b>")
+        .bind("Pečeme <b>ručně</b> & s láskou.")
         .bind(id)
         .execute(&app.pool)
         .await
@@ -502,6 +504,10 @@ async fn metadata_and_visible_content_escape_untrusted_product_text() {
         let html = app.get(&path).await.text().await.unwrap();
         assert!(html.contains("Sýr &amp; &lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("&lt;img src=x onerror=alert(2)&gt; &amp; chuť"));
+        assert!(html.contains(
+            r#"<div class="craft-note">Pečeme &lt;b&gt;ručně&lt;/b&gt; &amp; s láskou.</div>"#
+        ));
+        assert!(!html.contains("<b>ručně</b>"));
         for executable in [
             "<script>alert(1)</script>",
             "<img src=x onerror=alert(2)>",

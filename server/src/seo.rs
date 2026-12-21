@@ -36,6 +36,7 @@ struct Product {
     id: i64,
     name: String,
     description: String,
+    craft_note: String,
     category: String,
     weight: String,
     price_cents: i64,
@@ -185,7 +186,7 @@ async fn render(
     id: Option<i64>,
     private_entry: bool,
 ) -> ApiResult<Option<Response>> {
-    let products: Vec<Product> = sqlx::query_as("SELECT id,name,description,category,weight,price_cents,ingredients,allergens,images,stock,minimum_quantity,banquet,variants FROM catalog_products WHERE active ORDER BY position")
+    let products: Vec<Product> = sqlx::query_as("SELECT id,name,description,craft_note,category,weight,price_cents,ingredients,allergens,images,stock,minimum_quantity,banquet,variants FROM catalog_products WHERE active ORDER BY position")
         .fetch_all(&state.pool).await?;
     let selected = id.and_then(|id| products.iter().find(|p| p.id == id));
     if id.is_some() && selected.is_none() {
@@ -416,9 +417,20 @@ fn product_content(html: &mut String, product: &Product, detail: bool, banquet_m
     }
     let _ = write!(
         html,
-        "<p class=\"product-meta\">{} {}</p><p class=\"product-price\">{} / ks</p>",
+        "<p class=\"product-meta\">{} {}</p>",
         escape(&product.category),
-        escape(&product.weight),
+        escape(&product.weight)
+    );
+    if !product.craft_note.trim().is_empty() {
+        let _ = write!(
+            html,
+            "<div class=\"craft-note\">{}</div>",
+            escape(&product.craft_note)
+        );
+    }
+    let _ = write!(
+        html,
+        "<p class=\"product-price\">{} / ks</p>",
         money(product.price_cents)
     );
     if product.minimum_quantity > 1 {

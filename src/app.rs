@@ -1676,6 +1676,11 @@ fn display_price(cents: i64) -> String {
 }
 
 #[component]
+fn CraftNote(text: String) -> impl IntoView {
+    (!text.trim().is_empty()).then(|| view! { <div class="craft-note">{text}</div> })
+}
+
+#[component]
 fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
     let id = product.id;
     let image = gallery(&product, shop, Surface::Card);
@@ -1697,7 +1702,10 @@ fn ProductCard(product: Product, shop: Shop) -> impl IntoView {
                     <h3><a id=format!("product-link-{id}") href=format!("/?product={id}") on:click=open>{product.name}</a></h3>
                     {(!product.weight.trim().is_empty()).then(|| view! {<span class="product-weight">{display_weight(&product.weight)}</span>})}
                 </div>
-                <p class="product-excerpt">{excerpt}</p>
+                <div class="product-intro">
+                    <p class="product-excerpt">{excerpt}</p>
+                    <CraftNote text=product.craft_note/>
+                </div>
                 <div class="product-bottom">
                     <span class="product-price">{display_price(product.price_cents)}<small class="product-unit">{unit}</small></span>
                     <QuantityControl id shop/>
@@ -1966,6 +1974,7 @@ fn ProductDialog(shop: Shop) -> impl IntoView {
                             </div>
                             <h2 id="product-title">{p.name}</h2>
                             <p class="detail-summary">{summary}</p>
+                            <CraftNote text=p.craft_note/>
                             {purchase}
                             {p.banquet.then(||view!{<p class="banquet-product-hint">{move ||format!("Banketní pečivo celkem od {} ks. Různé druhy lze kombinovat.",shop.settings.get().banquet_minimum_quantity)}</p>})}
                             <details class="detail-ingredients">

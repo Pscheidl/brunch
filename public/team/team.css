@@ -26,6 +26,7 @@
 .product > span:empty { display: none; }
 .product img { width: 100%; height: auto; aspect-ratio: 1; object-fit: contain; border-radius: 12px; mix-blend-mode: multiply; }
 .product h3 { margin-bottom: 8px; font: 550 23px/1.12 var(--serif); letter-spacing: -.025em; }
+.product .craft-note { margin: 0 0 10px; font-size: 14px; }
 .product .field { margin-top: 12px; }
 .product input { max-width: 130px; }
 .banquet-label { color: var(--green); font-weight: 700; }

@@ -18,6 +18,7 @@ const server = http.createServer((req, res) => {
 })
 const products = [{ id: 1, name: 'Sendvič', active: true, variants: ['Sýr', 'Šunka'], stock: null, minimum_quantity: 120, banquet: true, price_cents: 3500, image: '' }, { id: 2, name: 'Fresh', active: true, variants: [], stock: null, minimum_quantity: 0, price_cents: 9000, image: '' }, { id: 3, name: 'Banketní rohlík', active: true, variants: [], stock: 150, minimum_quantity: 1, banquet: true, price_cents: 2000, image: '' }]
 const state = { team: null, contributions: [], token: null, savedKeys: [], banquetMinimum: 30 }
+products[0].craft_note = 'Těsto zpracováváme <ručně>.'
 async function mock(context, authenticated) {
   await context.route('**/api/**', async route => {
     const request = route.request()
@@ -78,6 +79,7 @@ async function mock(context, authenticated) {
     await page.getByLabel('Vaše jméno pro organizátora', { exact: true }).fill('Jana <test>')
     await page.getByText('Banketní pečivo má společný minimální odběr 30 ks za celý tým. Druhy lze kombinovat. Svůj díl můžete uložit i v menším množství.', { exact: true }).waitFor()
     assert.equal(await page.locator('.banquet-label').count(), 2)
+    assert.equal(await page.locator('.product .craft-note').innerText(), products[0].craft_note)
     await page.getByText('· Množství bez omezení · minimum za tým 120 ks', { exact: true }).waitFor()
     const banquetQuantity = page.getByRole('spinbutton', { name: 'Počet: Sendvič', exact: true })
     assert.equal(await banquetQuantity.getAttribute('max'), '2147483647')

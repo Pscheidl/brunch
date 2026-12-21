@@ -7,6 +7,8 @@ pub struct Product {
     pub id: i64,
     pub name: String,
     pub description: String,
+    #[serde(default)]
+    pub craft_note: String,
     pub category: String,
     pub tag: String,
     pub weight: String,
@@ -597,6 +599,7 @@ mod tests {
             id,
             name: "Svačina".into(),
             description: String::new(),
+            craft_note: String::new(),
             category: String::new(),
             tag: String::new(),
             weight: String::new(),

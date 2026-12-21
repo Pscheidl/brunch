@@ -190,7 +190,13 @@ function selectionForm(initial, save, cancel) {
     input.addEventListener('input', change)
     variant?.addEventListener('change', change)
     const availability = product.stock == null && product.banquet ? 'Množství bez omezení' : product.stock == null ? `max. ${max} ks v objednávce` : `${max} ks dostupných`
-    const info = node('div', {}, node('h3', {}, product.name), product.banquet ? node('small', { class: 'banquet-label' }, 'Banketní pečivo · ') : null, node('span', {}, `${money(product.price_cents)} / ks`), node('small', {}, ` · ${availability}${product.minimum_quantity > 1 ? ` · minimum za tým ${product.minimum_quantity} ks` : ''}`), field('Počet kusů', input), variant ? field('Varianta', variant) : null)
+    const info = node('div', {},
+      node('h3', {}, product.name),
+      product.craft_note?.trim() ? node('div', { class: 'craft-note' }, product.craft_note) : null,
+      product.banquet ? node('small', { class: 'banquet-label' }, 'Banketní pečivo · ') : null,
+      node('span', {}, `${money(product.price_cents)} / ks`),
+      node('small', {}, ` · ${availability}${product.minimum_quantity > 1 ? ` · minimum za tým ${product.minimum_quantity} ks` : ''}`),
+      field('Počet kusů', input), variant ? field('Varianta', variant) : null)
     grid.append(node('div', { class: 'product' }, product.image ? node('img', { src: product.image.startsWith('/') ? product.image : `/${product.image}`, alt: '', loading: 'lazy', width: 80, height: 80 }) : node('span'), info))
   }
   updateTotal()

@@ -7,7 +7,7 @@ assert(['localhost', '127.0.0.1'].includes(new URL(base).hostname))
 const photos = ['/images/brunch-spread.webp', '/images/snack-atlas.webp']
 
 async function checkLayout(page) {
-  for (const width of [1920, 1440, 1280, 1024, 768, 390, 360]) {
+  for (const width of [1920, 1440, 1280, 1024, 768, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 900 })
     const row = await page.locator('.product-grid').evaluate(grid => {
       const top = node => node.getBoundingClientRect().top
@@ -50,8 +50,10 @@ async function main() {
     })
     const catalog = await (await page.request.get(new URL('/api/products', base).href)).json()
     assert(catalog.length >= 3, 'Seed the local database with at least three products')
+    const note = 'Ručně <b>pečeme</b> & plníme.'
     const products = catalog.slice(0, 3).map((product, index) => ({
       ...product, image: photos[0], images: index === 2 ? photos.slice(0, 1) : photos,
+      craft_note: [note, 'ř'.repeat(120), '  '][index],
       variants: index === 0 ? ['Šunka', 'Sýr'] : [], minimum_quantity: index === 0 ? 3 : 1,
       stock: 5, banquet: false, price_cents: 3250
     }))
@@ -70,6 +72,14 @@ async function main() {
     const decline = page.getByRole('button', { name: 'Odmítnout', exact: true })
     if (await decline.isVisible()) await decline.click()
     await page.evaluate(() => document.fonts.ready)
+    assert.equal(await card.locator('.craft-note').innerText(), note)
+    assert.equal(await card.locator('.craft-note b').count(), 0)
+    assert.equal(await cards.nth(2).locator('.craft-note').count(), 0)
+    const backgrounds = await page.locator('#client-content .product-card .craft-note')
+      .evaluateAll(nodes => nodes.map(n => getComputedStyle(n, '::before').backgroundImage))
+    assert.equal(backgrounds.length, 2)
+    assert.match(backgrounds[0], /craft-wheat\.svg/)
+    assert.equal(backgrounds[0], backgrounds[1])
     await checkLayout(page)
     assert.equal(await cards.nth(2).locator('.gallery-prev, .gallery-next, .gallery-dots').count(), 0)
     const selected = async (target, index) => {
@@ -117,6 +127,8 @@ async function main() {
     assert(!await dialog.isVisible())
     await photo.click()
     await dialog.waitFor()
+    assert.equal(await dialog.locator('.craft-note').innerText(), note)
+    assert.equal(await dialog.locator('.craft-note b').count(), 0)
     const mainPhoto = dialog.locator('.detail-photo img.catalog-photo')
     assert.equal(await mainPhoto.getAttribute('src'), photos[1])
     const thumbnails = dialog.locator('.product-gallery-thumbnails button')

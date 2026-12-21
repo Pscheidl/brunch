@@ -28,7 +28,7 @@ async function main() {
   let categories = [{ id: 1, name: 'Slané', product_count: 1, version: 1 }, { id: 2, name: 'Sladké', product_count: 1, version: 1 }]
   let products = [
     { id: 1, name: 'Šunka & sýr', description: 'Čerstvá svačina', category: 'Slané', weight: '66 g', ingredients: 'Pečivo, šunka, sýr', allergens: 'Lepek, mléko', price_cents: 3500, minimum_quantity: 0, stock: null, active: true, image: '', version: 1, variants: [] },
-    { id: 2, name: 'Koláčky', description: 'Tvarohová náplň. Minimální odběr činí 30 kusů.', category: 'Sladké', weight: '40', ingredients: '', allergens: '', price_cents: 3500, minimum_quantity: 0, stock: 0, active: true, image: '', version: 1, variants: [] },
+    { id: 2, name: 'Koláčky', description: 'Tvarohová náplň. Minimální odběr činí 30 kusů.', craft_note: null, category: 'Sladké', weight: '40', ingredients: '', allergens: '', price_cents: 3500, minimum_quantity: 0, stock: 0, active: true, image: '', version: 1, variants: [] },
     { id: 3, name: 'Archivované ovoce', description: 'Jablka a hrušky', category: '', weight: '100 g', ingredients: 'Jablka a hrušky', allergens: 'Bez alergenů', price_cents: 5500, minimum_quantity: 0, stock: 0, active: false, image: '', version: 1, variants: [] }
   ]
   let settings = { hero_image: '', hero_image_alt: '', version: 1, public_contact_email: '', public_contact_phone: '', seller_name: '', seller_address: '', seller_ico: '', delivery_area_label: '' }
@@ -127,6 +127,7 @@ async function main() {
     await page.getByRole('button', { name: 'Vymazat hledání', exact: true }).click()
     await checkProductList('#products', activeNames)
     await changeProductStatus('Šunka & sýr', false)
+    assert.equal(savedProducts.at(-1).craft_note, '', 'Products without a craft note have an empty field')
     await checkProductList('#products', ['Koláčky'])
     await archive.click()
     await checkProductList('#products/archive', [archivedName, 'Šunka & sýr'])
@@ -159,6 +160,17 @@ async function main() {
     await checkProductList('#products', activeNames)
     await row('Koláčky').getByRole('button', { name: 'Upravit', exact: true }).click()
     assert.equal(await page.getByLabel('Vegan', { exact: true }).count(), 0)
+    const craftNote = page.getByRole('textbox', { name: 'Poznámka z pekárny', exact: true })
+    assert.equal(await craftNote.inputValue(), '', 'A null note is empty')
+    await page.getByLabel('Popis', { exact: true }).press('Tab')
+    assert.ok(await craftNote.evaluate(input => input === document.activeElement))
+    const note = '🥐'.repeat(120)
+    for (const invalid of [note + 'a', 'Dva\u2028řádky', 'S\ttabulátorem']) {
+      await craftNote.fill(invalid)
+      assert.equal(await craftNote.evaluate(input => input.validity.customError), true)
+    }
+    await craftNote.fill(`  ${note}  `)
+    assert.equal(await craftNote.evaluate(input => input.validity.valid), true)
     assert.equal(await page.getByLabel('Kategorie', { exact: true }).evaluate(node => node.tagName), 'SELECT')
     assert.deepEqual(await page.getByLabel('Kategorie', { exact: true }).locator('option').allTextContents(), ['Bez kategorie', 'Sladké', 'Slané'])
     assert.equal(await page.getByLabel('Kategorie', { exact: true }).inputValue(), 'Sladké')
@@ -174,12 +186,16 @@ async function main() {
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
     assert.equal(Object.hasOwn(savedProducts.at(-1), 'vegan'), false)
     assert.equal(savedProducts.at(-1).category, 'Slané')
+    assert.equal(savedProducts.at(-1).craft_note, note)
     assert.equal(savedProducts.at(-1).minimum_quantity, 30)
     assert.deepEqual(savedProducts.at(-1).variants, ['Tvarohové', 'Makové'])
     await row('Koláčky').getByRole('button', { name: 'Upravit', exact: true }).click()
+    assert.equal(await craftNote.inputValue(), note)
+    await craftNote.fill('   ')
     await page.getByLabel('Kategorie', { exact: true }).selectOption('Sladké')
     await page.getByRole('button', { name: 'Uložit zboží', exact: true }).click()
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    assert.equal(savedProducts.at(-1).craft_note, '')
 
     await page.getByRole('link', { name: 'Kategorie', exact: true }).click()
     await row('Sladké').getByRole('button', { name: 'Přejmenovat', exact: true }).click()
@@ -258,8 +274,16 @@ async function main() {
     await page.getByText('Archiv je prázdný', { exact: true }).waitFor()
     await forSale.click()
     await checkProductList('#products', [...activeNames, archivedName])
+    await row('Koláčky').getByRole('button', { name: 'Upravit', exact: true }).click()
+    assert.equal(await craftNote.inputValue(), '')
+    await craftNote.fill('Neuložený text')
+    assert.ok(await craftNote.evaluate(input => input.getBoundingClientRect().right <= innerWidth), 'Note fits 320px')
+    await craftNote.press('Escape')
+    await page.getByRole('button', { name: '+ Přidat zboží' }).click()
+    assert.equal(await craftNote.inputValue(), '', 'New product does not inherit discarded changes')
+    await craftNote.press('Escape')
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ result: 'passed', checks: ['active catalog includes sold-out products', 'archive and restore in the product editor', 'archive deep link, reload and browser back', 'search scoped to each list', 'search names/categories/descriptions without diacritics', 'empty and clear state', 'search retained after refresh', 'category select with blank value', 'category rename and delete reflected in select', 'live completeness checks', 'variants serialized', 'public contact save', 'customer billing prefilled in invoice', 'request escaped and resolved with response', '320/390px without overflow'], screenshots: output }, null, 2))
+    console.log(JSON.stringify({ result: 'passed', checks: ['active catalog includes sold-out products', 'archive and restore in the product editor', 'archive deep link, reload and browser back', 'search scoped to each list', 'search names/categories/descriptions without diacritics', 'empty and clear state', 'search retained after refresh', 'category select with blank value', 'category rename and delete reflected in select', 'live completeness checks', 'variants serialized', 'bakery note validation, persistence and keyboard access', 'public contact save', 'customer billing prefilled in invoice', 'request escaped and resolved with response', '320/390px without overflow'], screenshots: output }, null, 2))
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)) }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

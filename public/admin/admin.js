@@ -474,13 +474,27 @@ async function productsPage(archived) {
     results
   ]
 }
+function craftNoteField(value) {
+  const hint = el('span', { id: 'product-craft-note-hint' }, 'Krátká věta nad cenou produktu, nejvýše 120 znaků. Prázdné pole skryje text i ikonu.')
+  return field('Poznámka z pekárny', 'craft_note', value, {
+    type: 'text', full: true, hint, 'aria-describedby': hint.id,
+    oninput({ target }) {
+      const note = target.value.trim()
+      // HTML maxlength counts UTF-16 code units, the API counts Unicode code points.
+      const length = [...note].length
+      if (length > 120) target.setCustomValidity(`Zkraťte poznámku na 120 znaků. Nyní má ${length} znaků.`)
+      else if (/[\p{Cc}\u2028\u2029]/u.test(note)) target.setCustomValidity('Poznámku napište na jeden řádek bez tabulátorů a řídicích znaků.')
+      else target.setCustomValidity('')
+    }
+  })
+}
 function productDialog(product, categories) {
   const body = openDialog(product ? 'Upravit zboží' : 'Přidat zboží')
-  const data = product || { name: '', description: '', category: '', minimum_quantity: 0, banquet: false, tag: '', weight: '', price_cents: 0, ingredients: '', allergens: '', image: '', active: true, stock: null }
+  const data = product || { name: '', description: '', craft_note: '', category: '', minimum_quantity: 0, banquet: false, tag: '', weight: '', price_cents: 0, ingredients: '', allergens: '', image: '', active: true, stock: null }
   const submit = el('button', { type: 'submit', class: 'button primary' }, 'Uložit zboží')
   const gallery = productGallery(data, submit)
   const form = el('form', { onsubmit: event => saveForm(event, async values => {
-    const payload = Object.fromEntries(['name', 'description', 'category', 'tag', 'weight', 'ingredients', 'allergens'].map(key => [key, String(values.get(key)).trim()]))
+    const payload = Object.fromEntries(['name', 'description', 'craft_note', 'category', 'tag', 'weight', 'ingredients', 'allergens'].map(key => [key, String(values.get(key)).trim()]))
     payload.images = gallery.readImages()
     payload.image = payload.images[0] || ''
     payload.variants = String(values.get('variants') || '').split('\n').map(value => value.trim()).filter(Boolean)
@@ -509,7 +523,9 @@ function productDialog(product, categories) {
       notify('Zboží bylo upraveno.')
     }
     renderPage()
-  }) }, el('div', { class: 'form-grid' }, field('Název', 'name', data.name, { required: true, maxlength: 150, full: true }), field('Popis', 'description', data.description, { kind: 'textarea', maxlength: 2000, full: true }), selectField('Kategorie', 'category', [['', 'Bez kategorie'], ...categories.slice().sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(category => [category.name, category.name])], data.category), field('Štítek', 'tag', data.tag, { maxlength: 80, placeholder: 'Např. Z naší pece' }), field('Cena v Kč', 'price', (data.price_cents / 100).toFixed(2), { required: true, inputmode: 'decimal', placeholder: '119,00' }), field('Hmotnost / objem', 'weight', data.weight, { maxlength: 80, placeholder: 'Např. 180 g' }), field('Banketní pečivo', 'banquet', data.banquet, { type: 'checkbox', hint: 'Kusy se započítávají do společného minima banketního pečiva v objednávce.' }), field('Minimální odběr v kusech', 'minimum_quantity', data.minimum_quantity || '', { type: 'number', min: 0, max: 99, step: 1, hint: 'Prázdné pole nebo nula znamená bez minima. Při prvním přidání do košíku se nastaví zadaný počet.' }), field('Počet dostupných kusů', 'stock', data.stock, { type: 'number', min: 0, max: 1000000, step: 1, hint: 'Prázdné pole znamená neomezené množství. Nula znamená vyprodáno.' }), gallery.editor, field('Složení', 'ingredients', data.ingredients, { kind: 'textarea', maxlength: 2000, full: true }), field('Alergeny', 'allergens', data.allergens, { kind: 'textarea', maxlength: 1000, full: true }), field('Varianty (jedna na řádek)', 'variants', (data.variants || []).join('\n'), { kind: 'textarea', maxlength: 3630, full: true, hint: 'Nejvýše 30 variant, každá do 120 znaků. Zákazník si musí jednu vybrat. Prázdné pole znamená pevný produkt. Všechny varianty mají stejnou cenu. Cenově odlišné varianty založte jako samostatné produkty.' }), field('Zobrazovat v nabídce', 'active', data.active, { type: 'checkbox' })), el('p', { class: 'hint' }, 'Kategorie spravujete v sekci ', el('a', { href: '#categories', onclick: () => dialog.close() }, 'Kategorie'), '. Zde vybíráte z již vytvořených kategorií.'), el('p', { class: 'hint' }, data.active ? 'Odškrtnutím nabídky zboží archivujete. Historie cen i dřívější objednávky zůstanou zachovány.' : 'Zaškrtnutím nabídky vrátíte zboží do prodeje.'), el('div', { class: 'actions' }, button('Zrušit', () => dialog.close()), submit))
+  }) }, el('div', { class: 'form-grid' }, field('Název', 'name', data.name, { required: true, maxlength: 150, full: true }), field('Popis', 'description', data.description, { kind: 'textarea', maxlength: 2000, full: true }),
+    craftNoteField(data.craft_note),
+    selectField('Kategorie', 'category', [['', 'Bez kategorie'], ...categories.slice().sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(category => [category.name, category.name])], data.category), field('Štítek', 'tag', data.tag, { maxlength: 80, placeholder: 'Např. Z naší pece' }), field('Cena v Kč', 'price', (data.price_cents / 100).toFixed(2), { required: true, inputmode: 'decimal', placeholder: '119,00' }), field('Hmotnost / objem', 'weight', data.weight, { maxlength: 80, placeholder: 'Např. 180 g' }), field('Banketní pečivo', 'banquet', data.banquet, { type: 'checkbox', hint: 'Kusy se započítávají do společného minima banketního pečiva v objednávce.' }), field('Minimální odběr v kusech', 'minimum_quantity', data.minimum_quantity || '', { type: 'number', min: 0, max: 99, step: 1, hint: 'Prázdné pole nebo nula znamená bez minima. Při prvním přidání do košíku se nastaví zadaný počet.' }), field('Počet dostupných kusů', 'stock', data.stock, { type: 'number', min: 0, max: 1000000, step: 1, hint: 'Prázdné pole znamená neomezené množství. Nula znamená vyprodáno.' }), gallery.editor, field('Složení', 'ingredients', data.ingredients, { kind: 'textarea', maxlength: 2000, full: true }), field('Alergeny', 'allergens', data.allergens, { kind: 'textarea', maxlength: 1000, full: true }), field('Varianty (jedna na řádek)', 'variants', (data.variants || []).join('\n'), { kind: 'textarea', maxlength: 3630, full: true, hint: 'Nejvýše 30 variant, každá do 120 znaků. Zákazník si musí jednu vybrat. Prázdné pole znamená pevný produkt. Všechny varianty mají stejnou cenu. Cenově odlišné varianty založte jako samostatné produkty.' }), field('Zobrazovat v nabídce', 'active', data.active, { type: 'checkbox' })), el('p', { class: 'hint' }, 'Kategorie spravujete v sekci ', el('a', { href: '#categories', onclick: () => dialog.close() }, 'Kategorie'), '. Zde vybíráte z již vytvořených kategorií.'), el('p', { class: 'hint' }, data.active ? 'Odškrtnutím nabídky zboží archivujete. Historie cen i dřívější objednávky zůstanou zachovány.' : 'Zaškrtnutím nabídky vrátíte zboží do prodeje.'), el('div', { class: 'actions' }, button('Zrušit', () => dialog.close()), submit))
   const banquet = form.elements.banquet
   const minimum = form.elements.minimum_quantity
   const minimumHint = minimum.closest('label').querySelector('.hint')
