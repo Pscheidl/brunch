@@ -73,22 +73,18 @@
   max-height: none;
   padding: 0;
   margin: 0;
-  background: var(--photo-tint, #f7efe5);
   border: 0;
   border-radius: 22px;
 }
-.product-card:nth-child(3n + 2) { --photo-tint: #eef2e7; }
-.product-card:nth-child(3n) { --photo-tint: #fbeee2; }
 .product-gallery .photo-frame { user-select: none; -webkit-user-select: none; }
 .multiple-photos .photo-frame { touch-action: pan-y pinch-zoom; }
 .product-gallery .photo-frame > :is(img, .snack-image) { pointer-events: none; }
 .product-card .photo-frame .snack-image, .product-dialog .photo-frame .snack-image { width: 100%; height: auto; max-width: none; border-radius: 0; }
 .product-card .photo-frame .catalog-photo, .product-gallery .photo-frame .catalog-photo {
   object-fit: contain;
-  mix-blend-mode: multiply;
   transition: scale .28s ease;
 }
-:is(.product-card, .product-gallery) .photo-frame .catalog-photo[data-photo-fit="cover"] { object-fit: cover; mix-blend-mode: normal; }
+:is(.product-card, .product-gallery) .photo-frame .catalog-photo[data-photo-fit="cover"] { object-fit: cover; }
 @media (hover: hover) and (pointer: fine) {
   :is(.product-card, .product-dialog) .photo-frame:hover > :is(.catalog-photo, .snack-image) { scale: 1.035; }
 }
@@ -210,12 +206,12 @@ button.detail-photo { cursor: zoom-in; }
   overflow: hidden;
   border: 0;
   border-radius: 0;
-  background: #faf8f3;
+  background: var(--surface);
 }
 .photo-viewer .floating-close { z-index: 2; top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); }
 .photo-viewer .product-gallery, .photo-viewer .gallery-stage { height: 100%; }
 .photo-viewer .detail-photo.photo-frame { height: 100%; width: 100%; margin: 0; padding: 0; cursor: zoom-out; }
-.photo-viewer .detail-photo .catalog-photo[data-photo-fit] { object-fit: contain; mix-blend-mode: multiply; }
+.photo-viewer .detail-photo .catalog-photo[data-photo-fit] { object-fit: contain; }
 .photo-viewer .gallery-dots { bottom: max(16px, env(safe-area-inset-bottom)); }
 
 @media (max-width: 1024px) {

@@ -6,13 +6,13 @@
 .api-message.error { color:#8b362d; background:#fff0ed; border-color:#edc4bc; }
 .api-message .button { margin-top:12px; }
 .shop-status { padding:24px 0; color:var(--muted); font-size:13px; }
-/* Let white product photographs blend into the page without a decorative frame. */
+/* Keep product photos and any space around them on the same white surface. */
 .photo-frame {
   display: grid;
   place-items: center;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   overflow: hidden;
-  background: transparent;
+  background: var(--surface);
 }
 .photo-frame .catalog-photo {
   width: 100%;

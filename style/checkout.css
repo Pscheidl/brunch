@@ -195,8 +195,7 @@ dialog.delivery-dialog[open] { display: flex; flex-direction: column; }
   gap: var(--gap);
   padding-block: 20px;
 }
-.checkout-dialog .cart-item-photo.photo-frame { isolation: isolate; border-radius: 14px; background: #faf6ef; }
-.checkout-dialog .cart-item-photo .catalog-photo { mix-blend-mode: multiply; }
+.checkout-dialog .cart-item-photo.photo-frame { border-radius: 14px; }
 .checkout-dialog .cart-item-info { min-width: 0; }
 .checkout-dialog .cart-item h3 { font-size: 16px; font-weight: 740; line-height: 1.35; color: var(--accent); }
 .checkout-dialog .cart-item-info :is(p, small) { font-size: 13px; }

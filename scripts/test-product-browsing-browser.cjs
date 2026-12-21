@@ -6,6 +6,17 @@ const base = process.env.TEST_BASE_URL || process.env.BRUNCH_TEST_URL || 'http:/
 assert(['localhost', '127.0.0.1'].includes(new URL(base).hostname))
 const photos = ['/images/brunch-spread.webp', '/images/snack-atlas.webp']
 
+async function checkPhotoStyles(surface, label) {
+  const styles = await surface.locator('.photo-frame img.catalog-photo').evaluateAll(images => images.map(image => ({
+    background: getComputedStyle(image.closest('.photo-frame')).backgroundColor,
+    blend: getComputedStyle(image).mixBlendMode
+  })))
+  assert(styles.length > 0, `Missing photo in ${label}`)
+  for (const style of styles) {
+    assert.deepEqual(style, { background: 'rgb(255, 255, 255)', blend: 'normal' }, `Original photo colors in ${label}`)
+  }
+}
+
 async function checkLayout(page) {
   for (const width of [1920, 1440, 1280, 1024, 768, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 900 })
@@ -88,6 +99,7 @@ async function main() {
     }
 
     await page.setViewportSize({ width: 1440, height: 900 })
+    await checkPhotoStyles(cards, 'product cards')
     const single = cards.nth(2).locator('.product-photo')
     await single.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const frame = await single.boundingBox()
@@ -118,6 +130,7 @@ async function main() {
     await viewer.waitFor()
     const fullPhoto = viewer.locator('.catalog-photo')
     assert.equal(await fullPhoto.getAttribute('src'), photos[1])
+    await checkPhotoStyles(viewer, 'fullscreen viewer')
     await page.keyboard.press('ArrowRight')
     assert.equal(await fullPhoto.getAttribute('src'), photos[0])
     await viewer.locator('.gallery-prev').click()
@@ -131,6 +144,7 @@ async function main() {
     assert.equal(await dialog.locator('.craft-note b').count(), 0)
     const mainPhoto = dialog.locator('.detail-photo img.catalog-photo')
     assert.equal(await mainPhoto.getAttribute('src'), photos[1])
+    await checkPhotoStyles(dialog, 'product detail')
     const thumbnails = dialog.locator('.product-gallery-thumbnails button')
     assert.equal(await thumbnails.count(), 2)
     await thumbnails.first().click()
@@ -191,6 +205,7 @@ async function main() {
     await page.locator('.header-cart').click()
     const cart = page.locator('.cart-dialog')
     assert.equal(await cart.locator('.cart-item .variant-selector select').inputValue(), 'Sýr')
+    await checkPhotoStyles(cart, 'mobile cart')
     assert.equal(await cart.locator('.cart-item-actions strong').innerText(), '97,50 Kč')
     assert.equal(await cart.locator('.grand-total strong').last().innerText(), '146,50 Kč')
     await page.keyboard.press('Escape')
