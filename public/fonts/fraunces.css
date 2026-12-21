@@ -1,0 +1,26 @@
+@font-face {
+  font-family: Fraunces;
+  src: url("fraunces-semibold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Fraunces;
+  src: url("fraunces-medium-italic.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+}
+
+:root {
+  --serif: Fraunces, Georgia, serif;
+  --green: #064832;
+  --ink: #17392c;
+  --muted: #58695f;
+  --paper: #fffcf5;
+  --gold: #ffd578;
+  --fog: #eef2e7;
+  --line: #dce1d7;
+}

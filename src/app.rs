@@ -1,5 +1,5 @@
 use crate::{
-    api,
+    api, bakery,
     catalog::{
         self, Cart, DeliveryOptions, Order, OrderRequest, PaymentRecovery, PaymentResponse,
         Product, RequestedItem, Settings, Terms, User, UserResponse, money,
@@ -1279,6 +1279,7 @@ fn Home() -> impl IntoView {
         }
     });
     let category = RwSignal::new(String::new());
+    let menu = NodeRef::<html::Dialog>::new();
     let search = RwSignal::new(String::new());
     let restored = RwSignal::new(false);
     let open_saved_checkout = RwSignal::new(false);
@@ -1452,24 +1453,70 @@ fn Home() -> impl IntoView {
     view! {
         <a class="skip-link" href="#nabidka">"Přejít na nabídku"</a>
         <header class="site-header"><div class="header-inner page-width">
+            <button type="button" class="menu-button" aria-label="Otevřít navigaci" aria-haspopup="dialog"
+                on:click=move |_|open_dialog(menu)><Icon name="menu"/></button>
             <Brand/>
-            <nav class="desktop-nav" aria-label="Hlavní navigace"><a href="#nabidka" class="active">"Naše nabídka"</a><a href="#jak-to-funguje">"Jak to funguje"</a></nav>
+            <nav class="desktop-nav" aria-label="Hlavní navigace"><NavigationLinks shop/></nav>
+            <dialog class="navigation-dialog" aria-label="Hlavní navigace" node_ref=menu>
+                <button type="button" class="icon-button" aria-label="Zavřít navigaci" on:click=move |_|close_dialog(menu)><Icon name="close"/></button>
+                <nav aria-label="Hlavní navigace" on:click=move |_|close_dialog(menu)><NavigationLinks shop/></nav>
+            </dialog>
             <div class="header-actions"><button class="account-button" aria-label=move || if shop.user.get().is_some() {"Můj účet"} else {"Přihlásit"} on:click=move |_| shop.open_account()><Icon name="person"/><span>{move || if shop.user.get().is_some() {"Můj účet"} else {"Přihlásit"}}</span></button><button class="header-cart" on:click=move |_| shop.open_cart() aria-label=move || format!("Otevřít košík, {} kusů",catalog::quantity(&shop.cart.get()))><Icon name="bag"/><span class="cart-label">"Košík"</span><span class="cart-count">{move ||catalog::quantity(&shop.cart.get())}</span></button></div>
         </div></header>
         <main>
             <Show when=move ||shop.payment_recovery.get().is_some() && !shop.payment_activity.get().is_redirecting()><div class="page-width api-message" role="status"><p>"Máte uloženou objednávku s online platbou. Ověřte její stav nebo pokračujte v platbě."</p><button class="button secondary" on:click=move |_|shop.resume_payment()>"Otevřít uloženou objednávku"</button></div></Show>
-            <section class="hero page-width" aria-labelledby="hero-title"><div class="hero-copy"><div class="eyebrow"><span class="status-dot"></span>"Z PEKÁRNY MYSTERIUM GAUDI"</div><h1 id="hero-title">"Dobrá pauza."<br/><span>"Lepší den."</span></h1>
-                <p>
-                    "Jsme rodinná řemeslná pekárna. Naše pečivo má čisté složení, zakládáme si na kvalitě a pečeme bez jakýchkoliv pekařských směsí či aditiv. Mouku odebíráme přímo od mlynáře. "
-                    <span class="hero-closing-sentence">"Ke kynutí využíváme pouze to, co naše babičky a dědečci… čas."</span>
-                </p>
-                <p>"Poctivý základ svačin, doplněný čerstvými surovinami."</p>
-                <a class="button primary hero-cta" href="#nabidka">"Vybrat produkty"</a></div><div class="hero-visual"><HeroPhoto shop/><span class="photo-index">"01 / DOBRÉ RÁNO"</span></div></section>
-            <div class="page-width"><DeliveryPanel shop/></div>
-            <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><h2 id="catalog-title">"Na co máte chuť?"</h2></div>
-                <div class="catalog-team"><span>"Objednáváte s kolegy?"</span><a href="/team/">"Společný košík"<Icon/></a></div>
-                <div class="filter-bar"><div class="categories" role="group" aria-label="Kategorie svačin">{move || {let mut names = vec![String::new()]; for p in shop.products.get() {if !p.category.is_empty() && !names.contains(&p.category) {names.push(p.category);}} names.into_iter().map(move |name| {let active=name.clone(); let pressed=name.clone(); let choose=name.clone(); let label=if name.is_empty() {"Vše".to_owned()} else if name=="Vše" {"Kategorie Vše".to_owned()} else {name}; view! {<button class:active=move ||category.get()==active aria-pressed=move ||category.get()==pressed on:click=move |_|category.set(choose.clone())>{label}</button>}}).collect_view()}}</div></div>
-                <label class="catalog-search"><Icon name="bag"/><input type="search" aria-label="Hledat v nabídce" placeholder="Najít svačinu…" prop:value=move ||search.get() on:input=move |ev|search.set(event_target_value(&ev))/></label>
+            <section class="hero page-width" aria-labelledby="hero-title"><div class="hero-copy"><div class="eyebrow">"Z PEKÁRNY MYSTERIUM GAUDI"</div><h1 id="hero-title">"Dobrá pauza."<br/><span>"Lepší den."</span></h1>
+                <BakeryCopy/>
+                <div class="hero-actions">
+                    <a class="button primary hero-cta" href="#nabidka">"Vybrat produkty"<Icon name="down"/></a>
+                    <div class="catalog-team">
+                        <span>"Objednáváte s kolegy?"</span>
+                        <a href="/team/"><Icon name="people"/>"Společný košík"</a>
+                    </div>
+                </div>
+            </div><div class="hero-visual"><HeroPhoto shop/><span class="photo-index">"01 / DOBRÉ RÁNO"</span></div></section>
+            <div class="delivery-band"><div class="page-width"><DeliveryPanel shop/></div></div>
+            <section class="catalog page-width" id="nabidka" aria-labelledby="catalog-title"><div class="section-heading"><h2 id="catalog-title">"Na co máte chuť?"</h2>
+                    <label class="catalog-search"><Icon name="search"/><input type="search" aria-label="Hledat v nabídce" placeholder="Najít svačinu…" prop:value=move ||search.get() on:input=move |ev|search.set(event_target_value(&ev))/></label>
+                </div>
+                <div class="filter-bar">
+                    <div class="categories" role="group" aria-label="Kategorie svačin">
+                        {move || {
+                            let mut names = vec![String::new()];
+                            for p in shop.products.get() {
+                                if !p.category.is_empty() && !names.contains(&p.category) {
+                                    names.push(p.category);
+                                }
+                            }
+                            names.into_iter().map(move |name| {
+                                let active = name.clone();
+                                let pressed = name.clone();
+                                let choose = name.clone();
+                                let symbol = match name.as_str() {
+                                    "" => None,
+                                    "Sendviče" => Some("sandwich"),
+                                    "Slané" => Some("bun"),
+                                    "Sladké" => Some("sweet"),
+                                    "Ovoce" => Some("fruit"),
+                                    "Zelenina" => Some("leaf"),
+                                    _ => Some("bread"),
+                                };
+                                let label = match name.as_str() {
+                                    "" => "Vše".to_owned(),
+                                    "Vše" => "Kategorie Vše".to_owned(),
+                                    _ => name,
+                                };
+                                view! {
+                                    <button class:active=move ||category.get()==active
+                                        aria-pressed=move ||category.get()==pressed
+                                        on:click=move |_|category.set(choose.clone())>
+                                        {symbol.map(|icon|view!{<Icon name=icon/>})}{label}
+                                    </button>
+                                }
+                            }).collect_view()
+                        }}
+                    </div>
+                </div>
                 <Show when=move ||shop.loading.get()><p class="shop-status" role="status">"Načítáme čerstvou nabídku…"</p></Show>
                 <Show when=move ||!shop.error.get().is_empty()><div class="api-message error" role="alert"><p>{move ||shop.error.get()}</p><button class="button secondary" on:click=move |_|shop.refresh()>"Zkusit znovu"</button></div></Show>
                 <Show when=move ||!shop.notice.get().is_empty()><div class="api-message" role="status">{move ||shop.notice.get()}</div></Show>
@@ -1479,6 +1526,14 @@ fn Home() -> impl IntoView {
                 <p class="catalog-disclaimer">"Konečné ceny včetně případné DPH."</p>
             </section>
             <section class="how-section page-width" id="jak-to-funguje" aria-labelledby="how-title"><div class="section-heading"><div><p class="eyebrow">"PAUZA BEZ STAROSTÍ"</p><h2 id="how-title">"Vy máte svůj den. My svačinu."</h2></div></div><div class="steps-grid"><article><span class="step-number">"01"</span><h3>"Vyberte si podle chuti"</h3><p>"Slané, sladké nebo něco do misky. Složení i alergeny najdete u každé svačiny."</p></article><article><span class="step-number">"02"</span><h3>"Vyberte převzetí a termín"</h3><p>{move ||if shop.settings.get().pickup.enabled {"Zvolte doručení na adresu nebo osobní odběr. V kalendáři vyberete den a čas, který vám vyhovuje."} else {"Vyplníte adresu a kontakt pro kurýra. V kalendáři vyberete den a čas, který vám vyhovuje."}}</p></article><article><span class="step-number">"03"</span><h3>"Platba objednávky"</h3><p>{move ||if shop.ready.get() {shop.settings.with(Settings::payment_description)} else {"Dostupné způsoby platby se zobrazí v košíku."}}</p></article></div></section>
+            <section class="bakery" id="pekarna" aria-labelledby="bakery-title">
+                <div class="page-width">
+                    <img src="brand/bakery-bread.svg" alt="" width="1000" height="600" loading="lazy"/>
+                    <div><h2 id="bakery-title">"Pečivu dáváme "<em>"čas."</em></h2>
+                        <BakeryCopy/>
+                    </div>
+                </div>
+            </section>
         </main>
         <ContactDetails shop/>
         <footer class="site-footer page-width"><Brand class="brand footer-brand"/><p>"Dobrá pauza začíná tady."</p><button class="text-button" on:click=move |_|shop.open_account()>"Můj účet a objednávky"</button><a class="terms-link" href="/obchodni-podminky/">"Obchodní podmínky"</a><button type="button" data-analytics-settings="">"Nastavení cookies"</button><a class="admin-link" href="/admin/">"Administrace"</a><span>"2026"</span></footer>
@@ -1504,6 +1559,33 @@ fn product_image(product: &Product) -> impl IntoView + use<> {
         _ => "product-placeholder",
     };
     leptos::either::Either::Right(view! { <span class=class aria-hidden="true"></span> })
+}
+
+fn has_contact(settings: &Settings) -> bool {
+    !settings.public_contact_email.is_empty()
+        || !settings.public_contact_phone.is_empty()
+        || !settings.seller_name.is_empty()
+}
+
+#[component]
+fn NavigationLinks(shop: Shop) -> impl IntoView {
+    view! {
+        <a href="#nabidka">"Naše nabídka"</a>
+        <a href="#jak-to-funguje">"Jak to funguje"</a>
+        <a href="#pekarna">"O pekárně"</a>
+        <Show when=move ||shop.settings.with(has_contact)><a href="#kontakt">"Kontakt"</a></Show>
+    }
+}
+
+#[component]
+fn BakeryCopy() -> impl IntoView {
+    view! {
+        <p>
+            {bakery::INTRO}" "
+            <span class="hero-closing-sentence">{bakery::PROOFING}</span>
+        </p>
+        <p>{bakery::CLOSING}</p>
+    }
 }
 
 #[component]
@@ -1938,7 +2020,7 @@ fn DeliveryPanel(shop: Shop) -> impl IntoView {
                     shop.check_delivery_date();
                     open_dialog(shop.delivery_dialog);
                 }>
-                    <Icon name="clock"/>
+                    <Icon name="calendar"/>
                     <span><small>"POŽADOVANÝ TERMÍN"</small><strong>{move ||shop.delivery_label()}</strong></span>
                     <Icon name="chevron"/>
                 </button>
@@ -2754,7 +2836,7 @@ fn VariantSelector(
 }
 #[component]
 fn ContactDetails(shop: Shop) -> impl IntoView {
-    view! {<Show when=move ||{let s=shop.settings.get();!s.public_contact_email.is_empty()||!s.public_contact_phone.is_empty()||!s.seller_name.is_empty()}><section class="contact-section page-width" id="kontakt" aria-label="Kontakt"><h2>"Jsme tu pro vás"</h2>{move ||{let s=shop.settings.get();view!{<p>{s.seller_name}<br/>{s.seller_address}{(!s.seller_ico.is_empty()).then(||view!{<span>{format!(" · IČO {}",s.seller_ico)}</span>})}</p><div class="contact-actions">{(!s.public_contact_phone.is_empty()).then(||view!{<a href=format!("tel:{}",s.public_contact_phone.replace(' ',""))>{format!("Zavolat: {}",s.public_contact_phone)}</a>})}{(!s.public_contact_email.is_empty()).then(||view!{<a href=format!("mailto:{}",s.public_contact_email)>{format!("Napsat: {}",s.public_contact_email)}</a>})}</div>}}}</section></Show>}
+    view! {<Show when=move ||shop.settings.with(has_contact)><section class="contact-section page-width" id="kontakt" aria-label="Kontakt"><h2>"Jsme tu pro vás"</h2>{move ||{let s=shop.settings.get();view!{<p>{s.seller_name}<br/>{s.seller_address}{(!s.seller_ico.is_empty()).then(||view!{<span>{format!(" · IČO {}",s.seller_ico)}</span>})}</p><div class="contact-actions">{(!s.public_contact_phone.is_empty()).then(||view!{<a href=format!("tel:{}",s.public_contact_phone.replace(' ',""))>{format!("Zavolat: {}",s.public_contact_phone)}</a>})}{(!s.public_contact_email.is_empty()).then(||view!{<a href=format!("mailto:{}",s.public_contact_email)>{format!("Napsat: {}",s.public_contact_email)}</a>})}</div>}}}</section></Show>}
 }
 #[component]
 fn CheckoutBilling(shop: Shop) -> impl IntoView {

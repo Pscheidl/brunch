@@ -200,6 +200,9 @@ async fn homepage_has_public_catalog_without_javascript_for_people_and_crawlers(
     );
     assert!(!html.contains("Další podrobnosti patří pouze do detailu."));
     assert!(html.contains("hero-visual"));
+    assert!(html.contains(r#"id="pekarna""#));
+    assert_eq!(html.matches("Jsme rodinná řemeslná pekárna.").count(), 2);
+    assert_eq!(html.matches("Poctivý základ svačin").count(), 2);
     assert!(html.contains("src=\"/images/brunch-spread.webp\""));
     assert!(html.contains(&format!("href=\"/?product={active}\"")));
     assert!(html.contains("/api/images/11111111-1111-4111-8111-111111111111"));

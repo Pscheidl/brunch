@@ -4,6 +4,7 @@
 mod address;
 pub mod api;
 pub mod app;
+mod bakery;
 pub mod catalog;
 mod catalog_description;
 mod delivery_calendar;

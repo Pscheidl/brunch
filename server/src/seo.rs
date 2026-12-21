@@ -11,6 +11,8 @@ use axum::{
 use sqlx::FromRow;
 use std::fmt::Write;
 
+#[path = "../../src/bakery.rs"]
+mod bakery;
 #[path = "../../src/product_excerpt.rs"]
 mod product_excerpt;
 
@@ -277,6 +279,12 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
     let mut html = String::from(
         "<div id=\"server-content\"><header class=\"site-header\"><div class=\"header-inner page-width\"><a class=\"brand\" href=\"/\"><img class=\"brand-wordmark\" src=\"/brand/wordmark.svg\" width=\"704\" height=\"168\" alt=\"Brunch Éra\"></a><nav aria-label=\"Hlavní navigace\"><a href=\"/#nabidka\">Naše nabídka</a></nav></div></header><main>",
     );
+    let bakery_copy = format!(
+        r#"<p>{} <span class="hero-closing-sentence">{}</span></p><p>{}</p>"#,
+        escape(bakery::INTRO),
+        escape(bakery::PROOFING),
+        escape(bakery::CLOSING)
+    );
     if let Some(product) = selected {
         html.push_str("<section class=\"page-width server-product\" itemscope itemtype=\"https://schema.org/Product\"><a class=\"text-button\" href=\"/#nabidka\">Zpět na nabídku</a>");
         let _ = write!(html, "<h1 itemprop=\"name\">{}</h1>", escape(&product.name));
@@ -286,7 +294,7 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
         let photo = local_image(&site.hero_image).unwrap_or("/images/brunch-spread.webp");
         let _ = write!(
             html,
-            "<section class=\"hero page-width\"><div class=\"hero-copy\"><div class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</div><h1>Dobrá pauza.<br><span>Lepší den.</span></h1><p>Jsme rodinná řemeslná pekárna.<br>Naše pečivo má čisté složení, zakládáme si na kvalitě a pečeme bez jakýchkoliv pekařských směsí či aditiv. Mouku odebíráme přímo od mlynáře.<br>Ke kynutí využíváme pouze to, co naše babičky a dědečci… čas.</p><p>Poctivý základ svačin, doplněný čerstvými surovinami.</p><a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat produkty</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"></div></section>",
+            "<section class=\"hero page-width\"><div class=\"hero-copy\"><div class=\"eyebrow\">Z PEKÁRNY MYSTERIUM GAUDI</div><h1>Dobrá pauza.<br><span>Lepší den.</span></h1>{bakery_copy}<a class=\"button primary hero-cta\" href=\"#nabidka\">Vybrat produkty</a></div><div class=\"hero-visual\"><img src=\"{}\" alt=\"{}\" width=\"1536\" height=\"1024\" fetchpriority=\"high\"><span class=\"photo-index\">01 / DOBRÉ RÁNO</span></div></section>",
             escape(photo),
             escape(&site.hero_image_alt)
         );
@@ -300,7 +308,16 @@ fn public_content(products: &[Product], selected: Option<&Product>, site: &Site)
     if products.is_empty() {
         html.push_str("<p>Nabídku právě připravujeme. Zkuste to prosím později.</p>");
     }
-    html.push_str("</div><p class=\"catalog-disclaimer\">Konečné ceny včetně případné DPH.</p></section><section class=\"page-width server-delivery\">");
+    html.push_str(
+        "</div><p class=\"catalog-disclaimer\">Konečné ceny včetně případné DPH.</p></section>",
+    );
+    if selected.is_none() {
+        let _ = write!(
+            html,
+            r#"<section class="bakery" id="pekarna" aria-labelledby="bakery-title"><div class="page-width"><img src="/brand/bakery-bread.svg" alt="" width="1000" height="600" loading="lazy"><div><h2 id="bakery-title">Pečivu dáváme <em>čas.</em></h2>{bakery_copy}</div></div></section>"#
+        );
+    }
+    html.push_str("<section class=\"page-width server-delivery\">");
     if site.enabled {
         html.push_str("<h2>Rozvoz a osobní odběr</h2>");
     } else {

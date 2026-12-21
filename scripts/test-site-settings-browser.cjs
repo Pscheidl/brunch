@@ -81,8 +81,11 @@ async function run(browser, base, name, options = {}) {
       ].join(' '),
       'Poctivý základ svačin, doplněný čerstvými surovinami.'
     ])
+    assert.equal(await page.locator('#bakery-title').innerText(), 'Pečivu dáváme čas.')
+    assert.deepEqual(await page.locator('#pekarna p').allInnerTexts(), await page.locator('.hero-copy > p').allInnerTexts())
+    assert(await page.evaluate(() => document.fonts.check('600 36px Fraunces')))
     if (viewport.width >= 1000) {
-      const lineCount = await page.locator('.hero-closing-sentence').evaluate(sentence => {
+      const lineCount = await page.locator('.hero-copy .hero-closing-sentence').evaluate(sentence => {
         const range = document.createRange()
         range.selectNodeContents(sentence)
         return range.getClientRects().length
@@ -94,14 +97,29 @@ async function run(browser, base, name, options = {}) {
         const rect = document.querySelector(selector).getBoundingClientRect()
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, bottom: rect.bottom }
       }
-      return { image: box('.hero-visual > img'), copy: box('.hero-copy'), title: box('#hero-title'), bodyWidth: document.documentElement.scrollWidth, viewport: innerWidth, fit: getComputedStyle(document.querySelector('.hero-visual > img')).objectFit }
+      return { image: box('.hero-visual > img'), hero: box('.hero'), copy: box('.hero-copy'), bodyWidth: document.documentElement.scrollWidth, viewport: innerWidth, fit: getComputedStyle(document.querySelector('.hero-visual > img')).objectFit }
     })
     assert(geometry.bodyWidth <= geometry.viewport, `no horizontal overflow: ${JSON.stringify(geometry)}`)
     assert(geometry.image.x >= 0 && geometry.image.right <= viewport.width, 'hero photo inside viewport')
-    assert(geometry.image.height > 0 && geometry.image.height <= 400, 'bounded photo height')
+    assert.equal(geometry.image.right, geometry.hero.right, 'photo reaches the right edge')
+    assert.equal(geometry.image.bottom, geometry.hero.bottom, 'photo reaches the bottom edge')
     assert.equal(geometry.fit, 'cover')
-    if (viewport.width <= 600) assert(geometry.image.y > geometry.copy.bottom, 'mobile photo follows copy')
-    else assert(geometry.image.x > geometry.copy.right, 'desktop photo beside copy')
+    if (viewport.width < 700) {
+      assert(geometry.image.y > geometry.copy.bottom, 'mobile photo follows copy')
+      assert(geometry.image.height > 0 && geometry.image.height <= 400, 'bounded mobile photo height')
+      assert.equal(geometry.image.width, geometry.hero.width)
+    } else {
+      assert(geometry.image.x > geometry.copy.right, 'desktop photo beside copy')
+      assert.equal(geometry.image.height, geometry.hero.height)
+    }
+    if (viewport.width <= 920) {
+      await page.locator('.menu-button').click()
+      await page.locator('.navigation-dialog a[href="#pekarna"]').click()
+      await page.waitForURL('**/#pekarna')
+      assert.equal(await page.locator('.navigation-dialog').isVisible(), false)
+      await page.locator('#pekarna img').evaluate(image => image.decode())
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+    }
     if (options.settings?.hero_image) assert.equal(imageRequests.length, 1, 'selected image loads once, including on failure')
     else assert.equal(imageRequests.length, 0, 'default settings do not request uploaded photo')
     if (options.screenshot) {
